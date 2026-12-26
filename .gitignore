@@ -1,0 +1,40 @@
+# Local build directories
+build/
+cmake-build-*/
+
+# Object files, dependency files and precompiled headers
+*.o
+*.obj
+*.d
+*.gch
+*.pch
+
+# Executables and libraries
+*.exe
+a.out
+*.a
+*.lib
+*.dll
+*.so
+*.so.*
+*.dylib
+*.exp
+
+# Debug symbols and incremental linking
+*.pdb
+*.ilk
+*.idb
+*.dSYM/
+
+# GCC / Clang coverage and profiling
+*.gcno
+*.gcda
+*.gcov
+*.profraw
+*.profdata
+gmon.out
+
+# In-source CMake builds
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
