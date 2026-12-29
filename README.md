@@ -34,3 +34,5 @@
 | [simulations/](simulations/) | 模拟对局记录。先看[样例和字段说明](simulations/README.md)，再看 [games.jsonl](simulations/games.jsonl)。每行是一局，能查谁控制哪个角色、谁赢了、赢时还剩多少血。目前还没有实际对局。 |
 | [TODO.md](TODO.md) | 还没做完、需要一起讨论的事项。 |
 | [AGENTS.md](AGENTS.md) 和 [.gitignore](.gitignore) | 前者给代码助手看，后者让 Git 忽略编译产物。只看游戏规则的话可以跳过。 |
+
+想一起改规则或提交代码？看[协作说明](CONTRIBUTING.md)。

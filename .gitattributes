@@ -1,0 +1,10 @@
+game/Assets/**/*.[fF][bB][xX] filter=lfs diff=lfs merge=lfs -text
+game/Assets/**/*.[oO][bB][jJ] filter=lfs diff=lfs merge=lfs -text
+game/Assets/**/*.[bB][lL][eE][nN][dD] filter=lfs diff=lfs merge=lfs -text
+game/Assets/**/*.[gG][lL][bB] filter=lfs diff=lfs merge=lfs -text
+game/Assets/**/*.[pP][sS][dD] filter=lfs diff=lfs merge=lfs -text
+game/Assets/**/*.[tT][gG][aA] filter=lfs diff=lfs merge=lfs -text
+game/Assets/**/*.[eE][xX][rR] filter=lfs diff=lfs merge=lfs -text
+game/Assets/**/*.[wW][aA][vV] filter=lfs diff=lfs merge=lfs -text
+game/Assets/**/*.[mM][pP]4 filter=lfs diff=lfs merge=lfs -text
+game/Assets/**/*.[mM][oO][vV] filter=lfs diff=lfs merge=lfs -text

@@ -38,3 +38,24 @@ gmon.out
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
+
+# Keep source models and native plugins under version control.
+!/game/Assets/**
+!/game/Packages/**
+
+# Tuanjie / Unity generated files
+/game/[Ll]ibrary/
+/game/[Tt]emp/
+/game/[Oo]bj/
+/game/[Ll]ogs/
+/game/[Uu]ser[Ss]ettings/
+/game/[Bb]uilds/
+/game/[Bb]uild/
+/game/MemoryCaptures/
+/game/Recordings/
+/game/.vs/
+/game/.idea/
+/game/*.csproj
+/game/*.sln
+/game/*.slnx
+/game/*.user
