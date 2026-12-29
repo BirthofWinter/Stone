@@ -14,8 +14,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          lfs: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: 测试检查脚本
+        run: node --test scripts/check.test.mjs
       - name: 检查角色、更新记录和模拟对局
         run: node scripts/check.mjs
+      - name: 保存主分支规则文档包
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Stone-rules-${{ github.sha }}
+          path: docs/*.md
+          if-no-files-found: error
+          retention-days: 14
