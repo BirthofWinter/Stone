@@ -4,6 +4,32 @@
 
 目前仓库里主要是 **261226 版（2026 年 12 月 26 日）的规则和角色资料**。接下来打算用 C 程序模拟对局，看看哪些角色过强、哪些对局容易拖太久。现在还没有可以运行的游戏。
 
+## 第一次参与开发
+
+**只在网页上看规则，直接往下读即可。要在本地打开游戏工程或提交模型、音频等资源，请先装好 Git LFS。** 它负责下载和上传大文件，缺少它时，你拿到的模型可能只是一小段指针文本。
+
+先在终端运行 `git lfs version`。看到版本号就说明已经安装。若提示没有 `lfs` 命令，请安装 [Git LFS](https://git-lfs.com/) 并重新打开终端。下面两种情况选一种即可。
+
+**还没克隆仓库**：接受 GitHub 协作邀请后，在准备存放项目的目录运行以下命令。请用 Git 克隆，方便后续更新和提交。
+
+```sh
+git lfs install
+git clone https://github.com/BirthofWinter/Stone.git
+cd Stone
+git lfs pull
+```
+
+**已经克隆过仓库**：不用重新下载整个仓库。在本地仓库根目录运行以下命令，给当前仓库启用 LFS 并补齐当前版本的资源。
+
+```sh
+git lfs install --local
+git lfs pull
+```
+
+等主力开发同学提交工程后，其他人拉取最新代码，在团结 Hub 中添加本地的 `game/` 文件夹。暂时看不到该目录是正常的，无需每个人各建一份工程。
+
+准备提交修改时，从 `master` 新建分支，推送自己的分支，再到 [Pull requests](https://github.com/BirthofWinter/Stone/pulls) 请同学审核。具体命令、审核按钮和资源下载问题见[协作指南](CONTRIBUTING.md)。
+
 ## 第一次来，先看哪里？
 
 1. **想学怎么玩**，先看[原版规则书](石头剪刀布20261226.pdf)第 3～4 页。弄清楚怎么行动、怎么判定、怎么算赢，就可以开始挑角色了。
@@ -34,5 +60,3 @@
 | [simulations/](simulations/) | 模拟对局记录。先看[样例和字段说明](simulations/README.md)，再看 [games.jsonl](simulations/games.jsonl)。每行是一局，能查谁控制哪个角色、谁赢了、赢时还剩多少血。目前还没有实际对局。 |
 | [TODO.md](TODO.md) | 还没做完、需要一起讨论的事项。 |
 | [AGENTS.md](AGENTS.md) 和 [.gitignore](.gitignore) | 前者给代码助手看，后者让 Git 忽略编译产物。只看游戏规则的话可以跳过。 |
-
-想一起改规则或提交代码？看[协作说明](CONTRIBUTING.md)。
