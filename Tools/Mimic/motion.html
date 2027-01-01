@@ -1,0 +1,60 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>米米克 · 动作对照</title>
+<style>
+*{box-sizing:border-box}body{background:radial-gradient(ellipse at 50% 39%,#233453,#171b36 46%,#0b0d1b 88%);color:#f3dfb9;text-align:center;margin:0;min-height:100vh;font:16px SimSun,serif}header{font:12px Georgia;letter-spacing:.28em;padding:4vh 0 12px;color:#ccae82}h1{margin:0;font:26px SimSun;letter-spacing:.15em}button{font:inherit;cursor:pointer;background:#15192dbd;color:inherit;border:1px solid #786849;padding:9px 16px;margin:4px;border-radius:5px}button:hover{border-color:#ffdc99}button.on{background:#ebcd96;color:#161931}canvas{display:block;width:min(100%,110vh);height:54vh;margin:auto;cursor:grab;touch-action:none}input{vertical-align:middle;accent-color:#e7c284;width:min(45vw,390px)}output{display:inline-block;min-width:72px;font:15px Georgia}footer{color:#b3b6c6;font-size:14px;padding:14px}#caption{margin:0 auto 9px;color:#9be7de;letter-spacing:.1em;font-size:14px}
+</style><header>FATE IN HAND　 /　 MOTION STUDY　 07</header><h1>米米克 · 凝胶与回弹</h1>
+<canvas></canvas><div id="caption"></div><nav></nav><div><button id="play">暂停</button><input type="range" min="0" max="1000" aria-label="进度"><output></output><button id="speed">慢放</button><button id="compare">对照旧版</button><button id="reset">正面</button></div><footer>拖动旋转　·　空格暂停　·　数字键 1 至 7 切换动作　·　移动与撞击使用示例距离</footer>
+<script>
+const $=s=>document.querySelector(s),c=$('canvas'),g=c.getContext('webgl2',{alpha:true,antialias:true}),bin=s=>Uint8Array.from(atob(s),a=>a.charCodeAt(0));
+if(!g){$('footer').textContent='需要支持 WebGL 2 的浏览器';throw Error('WebGL2')}
+const p=g.createProgram();
+function shader(type,src){let s=g.createShader(type);g.shaderSource(s,src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));g.attachShader(p,s)}
+shader(g.VERTEX_SHADER,`#version 300 es
+layout(location=0) in vec3 xyz;layout(location=1) in vec3 color;layout(location=2) in float bone;
+uniform vec4 rows[75];uniform vec4 view;uniform vec3 size;out vec3 tint;
+void main(){
+ int i=int(bone)*3;vec4 q=vec4(xyz,1.);
+ if((i==0||i==12)&&size.z>0.){
+  float sx=length(vec3(rows[i].x,rows[i+1].x,rows[i+2].x));
+  float sy=length(vec3(rows[i].y,rows[i+1].y,rows[i+2].y));
+  float lateral=sqrt(sx*rows[i+2].z);
+  float pressure=clamp((lateral-sy)/max(.05,lateral+sy),-.24,.24);
+  float h=q.y/(i==0?53.:25.4);
+  float lo=1.-smoothstep(0.,.24,abs(h-.17)),hi=1.-smoothstep(0.,.21,abs(h-.48));
+  q.xz*=1.+pressure*(.35*lo-.16*hi);
+ }
+ vec3 v=vec3(dot(q,rows[i]),dot(q,rows[i+1]),dot(q,rows[i+2]));
+ v.x+=size.x;float d=view.x*v.z-view.y*v.x;
+ gl_Position=vec4((view.x*v.x+view.y*v.z)*size.y/view.z,(v.y-view.w-.072*d)/view.z,-d/190.,1.);
+ tint=color;}`);
+shader(g.FRAGMENT_SHADER,`#version 300 es
+precision highp float;in vec3 tint;out vec4 col;void main(){col=vec4(tint,1.);}`);
+g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));g.useProgram(p);
+function upload(t,b){g.bindBuffer(t,g.createBuffer());g.bufferData(t,b,g.STATIC_DRAW)}
+upload(g.ARRAY_BUFFER,bin('@V@'));let ix=bin('@I@');upload(g.ELEMENT_ARRAY_BUFFER,ix);
+for(let i=0;i<3;i++){g.enableVertexAttribArray(i);g.vertexAttribPointer(i,i===2?1:3,i?g.UNSIGNED_BYTE:g.FLOAT,i===1,16,[0,12,15][i])}
+g.enable(g.DEPTH_TEST);
+const uniforms=s=>g.getUniformLocation(p,s),rows=uniforms('rows[0]'),view=uniforms('view'),size=uniforms('size'),data=@DATA@.map(a=>a.map(s=>new Float32Array(bin(s).buffer))),pose=new Float32Array(300),lengths=[4,.62,.84,1.31,.395,2,1.6],clamp=x=>Math.max(0,Math.min(1,x));
+let old=0,time=0,action=1,yaw=0,run=true,slow=false,last=performance.now(),x=null;
+function play(v){run=v;$('#play').textContent=v?'暂停':'播放'}
+function caption(){$('#caption').textContent=old?'原版　·　V0.9.12.0':'精修版　·　V0.9.12.1';$('#compare').textContent=old?'返回新版':'对照旧版'}
+function select(i){action=i;time=0;document.querySelectorAll('nav button').forEach((b,k)=>b.classList.toggle('on',k===i));play(true)}
+;['待机','弹跳移动','弹跳撞击','复制','受击','复生','消散'].forEach((s,i)=>{let b=document.createElement('button');b.textContent=s;b.onclick=()=>select(i);$('nav').append(b)})
+$('#compare').onclick=()=>{old=1-old;caption()};$('#reset').onclick=()=>yaw=0;$('#speed').onclick=()=>{slow=!slow;$('#speed').classList.toggle('on',slow)};
+$('#play').onclick=()=>play(!run);$('input').oninput=e=>{play(false);time=e.target.value/1000}
+onkeydown=e=>{if(e.code==='Space'){e.preventDefault();play(!run)}if(/^[1-7]$/.test(e.key))select(+e.key-1)}
+c.onpointerdown=e=>{x=e.clientX;c.setPointerCapture(e.pointerId)};c.onlostpointercapture=()=>x=null;c.onpointermove=e=>{if(x!==null){yaw+=(e.clientX-x)*.012;x=e.clientX}}
+function draw(now){
+ const w=Math.round(c.clientWidth*Math.min(devicePixelRatio,2)),h=Math.round(c.clientHeight*Math.min(devicePixelRatio,2));
+ if(w!==c.width||h!==c.height){c.width=w;c.height=h}g.viewport(0,0,w,h);
+ let l=lengths[action];if(run)time=(time+Math.min(60,now-last)*(slow?.00032:.001)/l)%(1+(action===0?0:.35/l));last=now;
+ let t=clamp(time),a=data[old][action],f=t*(a.length/300-1),k=Math.min(a.length/300-2,Math.floor(f));
+ for(let j=0;j<300;j++){let i=k*300+j;pose[j]=a[i]+(a[i+300]-a[i])*(f-k)}
+ let shift=0;
+ if(action===1)shift=72*(clamp(old?(t-.14)/.65:(t-.184)/.513)-.5);
+ if(action===2)shift=60*((t<.53?clamp(old?(t-.19)/.34:(t-.186)/.344):1-clamp(old?(t-.53)/.32:(t-.565)/.218))-.5);
+ g.uniform4fv(rows,pose);g.uniform4f(view,Math.cos(yaw),Math.sin(yaw),Math.max([43,61,56,54,51,58,25][action],[41,80,75,46,48,75,31][action]*h/w),[33,49,42,45,41,38,17][action]);g.uniform3f(size,shift,h/w,1-old);
+ g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);g.drawElements(g.TRIANGLES,ix.length/4,g.UNSIGNED_INT,0);
+ $('input').value=t*1000;$('output').textContent=(t*l).toFixed(2)+' s';requestAnimationFrame(draw)
+}
+caption();select(1);requestAnimationFrame(draw)
+</script></html>

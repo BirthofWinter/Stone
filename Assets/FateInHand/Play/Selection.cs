@@ -6,7 +6,7 @@ namespace FateInHand.Play {
   public void Showcase(Hero hero,int team,int variant,bool reveal){
    string key=reveal?"lineup":$"select/{hero}/{team}/{variant}";
    if(signature==key)return;
-   signature=key;parts.Clear();pawns.Clear();sparks.Clear();revision++;
+   signature=key;parts.Clear();pawns.Clear();revision++;
    if(reveal)return;
    var pad=New(243,-9,-72);pad.sz=.76f;
    pad.Ring(navy,0,-34,0,86,119,33,16);
@@ -15,8 +15,11 @@ namespace FateInHand.Play {
    pad.Ring(navy,0,9,0,99,97,2,24);
    pad.Ring(team==1?0x57C6FF:0xFF8292,0,11,0,85,85,1,24);
    pad.Ring(stone,0,12,0,82,82,1,24);
-   var actor=Figure(hero,hero==Hero.Ignis?(Form)variant:Form.Initial,team,0,hero==Hero.Mimic&&variant==1);
-   actor.x=243;actor.z=-72;actor.sx=actor.sy=actor.sz=hero==Hero.Mimic?2.15f:1.78f;
+   var form=hero==Hero.Ignis?(Form)variant:hero==Hero.Mimic&&variant>=3?Form.Complete:Form.Initial;
+   var actor=Figure(hero,form,team,0,hero==Hero.Mimic&&variant==1,false,variant>=2?3:0,variant==4);
+   actor.x=243;actor.z=pad.z=hero==Hero.Mimic?-28:hero==Hero.Mort?-55:hero==Hero.Aurien?14:-72;actor.sx=actor.sy=actor.sz=hero==Hero.Mimic?2.15f:1.78f;
+   actor.y=4.6f-7*actor.sy;
+   AttachMarker(actor,team,47*actor.sx);
    pawns.Add(actor);
   }
  }
@@ -26,7 +29,37 @@ namespace FateInHand.Play {
   long revealAt;
   int variant;
   bool reading;
+  public bool Inspecting{get;private set;}
+  void ExitInspect(){
+   Inspecting=false;cam.Reset();hits.Clear();
+  }
+  void Inspect(int form){
+   ShowHero(form);Inspecting=true;
+   var body=sky.pawns[0];
+   float left=float.MaxValue,right=float.MinValue,top=float.MinValue,bottom=float.MaxValue;
+   foreach(var group in body.faces.Values)foreach(var point in group){
+    float x=point.x*body.sx,h=point.y*body.sy*.8f-point.z*body.sz*.6f;
+    left=Math.Min(left,x);right=Math.Max(right,x);
+    top=Math.Max(top,h);bottom=Math.Min(bottom,h);
+   }
+   // Fit the projected vertices between the header and form switcher.
+   cam.zoom=Math.Min(7f,Math.Min(920/Math.Max(1,right-left),493/Math.Max(1,top-bottom)));
+   cam.x=body.x+(left+right)*.5f;
+   cam.z=body.z+(31/cam.zoom-body.y*.8f-(top+bottom)*.5f)/.6f;
+  }
+  void InspectHud(){
+   Hero hero=roster[select];
+   g.Label(467,9,346,45,Names[(int)hero],25,gold);
+   Button(992,13,168,38,"返回选角",ExitInspect,false,17);
+   g.Box(0,612,1280,108,dark);
+   var forms=hero==Hero.Ignis?dragonForms:hero==Hero.Mimic?mimicForms:new string[0];
+   for(int i=0;i<forms.Length;i++){
+    int k=i;Button(640-74*forms.Length+i*148,626,138,42,forms[i],()=>Inspect(k),variant==i,18);
+   }
+   g.Label(340,forms.Length==0?645:675,600,30,"右键或 Esc 返回选角",16,sub);
+  }
   static readonly string[] epithets={"失落的龙王","星辰贤者","千变之灵","疫雾医师"};
+  static readonly string[] mimicForms={"初始","复生","双核心","变身","沉默"};
   static readonly string[] dragonForms={"初始","弱化","普通","完全"};
   static readonly int[] artX={91,442,911,1318};
   static readonly int[] artY={116,155,168,133};
@@ -35,6 +68,7 @@ namespace FateInHand.Play {
    g.Art(x,y,w,h,artX[hero],artY[hero],286,328);
   }
   void ShowHero(int form=0){
+   if(Inspecting)ExitInspect();
    Lineup=reading=false;variant=form;
    sky.Showcase(roster[select],select<roster.Length/2?1:2,variant,false);
   }
@@ -49,15 +83,18 @@ namespace FateInHand.Play {
    sky.Showcase(roster[0],1,0,true);
   }
   void TickSetup(){
-   if(screen!=Front.Selection)return;
+   if(screen!=Front.Selection||Inspecting)return;
    if(Lineup){
     if(now-revealAt>=RevealMs){hits.Clear();Begin();}
     return;
    }
    var pawn=sky.pawns[0];
    float wave=Sin(now*.003);
-   pawn.sy=(roster[select]==Hero.Mimic?2.15f:1.78f)+.035f*wave;
-   if(roster[select]==Hero.Mimic)pawn.sx=pawn.sz=2.15f-.055f*wave;
+   if(roster[select]==Hero.Mimic){
+    float stretch=1+.035f*wave+.009f*Sin(now*.006-.7);
+    pawn.sy=2.15f*stretch;
+    pawn.sx=pawn.sz=2.15f/(float)Math.Sqrt(stretch);
+   }else pawn.sy=1.78f+.035f*wave;
   }
   void Area(int x,int y,int w,int h,Action a){hits.Add(Tuple.Create(x,y,w,h,a));}
   string Detail(Hero hero){
@@ -67,12 +104,18 @@ namespace FateInHand.Play {
     case Hero.Aurien:
      return roster.Length==2?"沉默从下回合生效。牵引可将对手拉到自己身边。":"可远程普攻静止的敌人。牵引聚拢其他人后随机转移。";
     case Hero.Mimic:
+     if(variant==2)return "示例 · 学会伊格尼斯和奥瑞恩的技能后，体内出现红、紫两颗核心。";
+     if(variant==3)return "示例 · 学会变身后发动技能，米米克长出龙角、龙翼和火尾。";
+     if(variant==4)return "示例 · 双核心米米克变身后施放沉默，短暂长出白须。";
      return variant==0?"复制目标时两胜可学习技能。胜场能增加复生储备。":"首次阵亡时原地复生，清除异常和技能，可移动与普攻。";
     default:return "同地点必定中毒，异地需判定获胜。目标有五回合排毒。";
    }
   }
   void Setup(){
    if(Lineup){PaintLineup();return;}
+   if(Inspecting){InspectHud();return;}
+   Area(735,147,305,230,()=>Inspect(variant));
+   Button(1083,335,128,36,"放大查看",()=>Inspect(variant),false,16);
    Button(948,13,160,37,"返回主界面",()=>screen=Front.Home,false,16);
    int n=roster.Length;
    Hero hero=roster[select];int id=(int)hero;
@@ -90,10 +133,11 @@ namespace FateInHand.Play {
     g.Label(x+151,y+6,62,168,string.Join("\n",Names[i].ToCharArray()),21,on?gold:white);
     Area(x,y,218,180,()=>Pick((Hero)k));
    }
-   g.Label(539,67,685,36,"P"+(select+1)+(select+1==localSeat?"  你":"  电脑")+"     /     "+epithets[id],20,tint);
-   g.Label(539,99,685,48,Names[id],36,gold);
+   g.Label(526,93,210,32,"P"+(select+1)+(select+1==localSeat?"  你":"  电脑"),18,tint);
+   g.Label(526,128,210,44,Names[id],30,gold);
+   g.Label(526,175,210,36,epithets[id],18,pale);
    if(hero==Hero.Ignis||hero==Hero.Mimic){
-    var labels=hero==Hero.Ignis?dragonForms:new[]{"初始","复生"};
+    var labels=hero==Hero.Ignis?dragonForms:mimicForms;
     for(int j=0;j<labels.Length;j++){
      int k=j;Button(883-55*labels.Length+110*j,386,103,36,labels[j],()=>ShowHero(k),variant==j,16);
     }
@@ -134,7 +178,7 @@ namespace FateInHand.Play {
     case Hero.Mimic:
      lines=new[]{"复制    ·    冷却两回合","与其他存活角色判定两次，可跨地点选择队友或敌人。",
       "两胜学习技能并增加复生储备，一胜仅增加储备，零胜当前生命减半。",
-      "复生    ·    被动","首次生命耗尽后在原地复生，不承受溢出伤害。",
+      "复生    ·    被动","初始生命 4，耗尽后原地复生。储备初始为 1，最高为 4。",
       "复生清除所有技能、形态和异常状态，保留尚未执行的行动资格。",
       "复生后可移动、普通攻击或结束行动。"};break;
     default:

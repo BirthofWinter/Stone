@@ -6,7 +6,7 @@ using System.Runtime.Serialization.Json;
 using FateInHand.Core;
 namespace FateInHand.Play {
  [Serializable] internal sealed class MatchRecord {
-  public string Id,Version="0.8.5";
+  public string Id,Version="0.9.3";
   public int Seat,Server,Round,Winner,Cursor,End; // End: 0 complete, 1 leave, 2 link, 3 sync, 4 close, 5 incomplete
   public long Utc,Duration,Lobby,First=-1,Gap=-1;
   public bool Lan;
@@ -20,7 +20,7 @@ namespace FateInHand.Play {
   public string Date=>new DateTime(Utc,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
   public bool Valid(){
    Guid guid;
-   return Guid.TryParseExact(Id,"N",out guid)&&(Version=="0.8.0"||Version=="0.8.1"||Version=="0.8.2"||Version=="0.8.3"||Version=="0.8.4"||Version=="0.8.5")&&Heroes!=null&&(Heroes.Length==2||Heroes.Length==4)
+   return Guid.TryParseExact(Id,"N",out guid)&&(Version=="0.8.0"||Version=="0.8.1"||Version=="0.8.2"||Version=="0.8.3"||Version=="0.8.4"||Version=="0.8.5"||Version=="0.8.6"||Version=="0.8.7"||Version=="0.8.8"||Version=="0.8.9"||Version=="0.9.0"||Version=="0.9.1"||Version=="0.9.2"||Version=="0.9.3")&&Heroes!=null&&(Heroes.Length==2||Heroes.Length==4)
     &&Players!=null&&Players.Length==Heroes.Length&&Heroes.All(h=>(uint)h<4)&&Players.All(p=>p!=null&&
     new[]{p.Available,p.Used,p.Checks,p.Passed}.All(x=>x!=null&&x.Length==12))
     &&Times!=null&&Times.Length==8&&Seat>=1&&Seat<=Heroes.Length&&Server>=1&&Server<=Heroes.Length&&

@@ -10,11 +10,19 @@ namespace FateInHand.Play {
   internal bool CheckClean()=>opportunities.Sum()==0&&landed.Sum()==0&&choices.Cast<int>().Sum()==0;
   internal Move? TestPick=>pick;
   internal string TestTip=>tipMove.HasValue?Availability(tipMove.Value):"";
+  internal bool GearVisible=>gear;
+  internal int TrainingStep=>lessonStep;
+  internal SeatState LessonState=>lessonFight?.d;
   internal string BadgeText=>statusTitle==null?"":statusTitle+statusLine+statusRule;
   internal int HoverX=>pointerX;internal int HoverY=>pointerY;
   internal string CheckHint()=>Plan().hint;
   internal string CheckTag(int seat)=>Plan().tags[seat-1];
   internal long GameClock=>now-start;
+  internal void CheckLight(Ink ink){
+   if(beat==null||RoundIntro)return;
+   var prior=g;
+   try{g=ink;PaintLight();}finally{g=prior;}
+  }
   internal void PreviewLoopback(){adapter=Array.IndexOf(interfaces,System.Net.IPAddress.Loopback);}
   internal Duel TestDuel=>((Combat)game).Rules;
   internal void RefreshTest()=>((Combat)game).Refresh();
@@ -26,6 +34,16 @@ internal class Silent:Ink {
  public override void Label(int x,int y,int w,int h,string v,int s,int c){}
 }
 static class EffectTests {
+ sealed class LightCheck:Silent {
+  public int total;
+  public readonly System.Collections.Generic.HashSet<LightShape> shapes=new System.Collections.Generic.HashSet<LightShape>();
+  public override void Light(LightShape shape,int color,float x,float y,float w,float h,float opacity,float angle){
+   Check(color>=0&&color<LightArt.Colors.Length&&w>0&&h>0&&opacity>0&&opacity<=1&&
+    Math.Abs(x)+Math.Abs(y)+w+h+Math.Abs(angle)<10000,"valid light parameters");
+   Check(++total<240,"effect draw budget");shapes.Add(shape);
+  }
+ }
+
  public static void SoundChecks(){
   var t=new Table();var ink=new Silent();
   var events=new System.Collections.Generic.List<string>();t.PlaySound+=events.Add;
@@ -56,10 +74,10 @@ static class EffectTests {
   t.Preferences=3;Fight(false);
   var match=t.TestDuel;
   Check(match.Act(match.Window,2,Move.Attack,0,1),"bot strike");Step(0);
-  Step(420);Check(events.Count==0,"before impact");Step(40);Step(40);
+  Step(t.beat.turnMs+420);Check(events.Count==0,"before impact");Step(40);Step(40);
   Check(events.SequenceEqual(new[]{"Strike","Critical"}),"single critical cue");
   t.Preferences=51;Check(!t.timerAudio&&!t.battleAudio&&t.music&&t.revealSound,"mute groups");
-  Fight(false);match=t.TestDuel;match.Act(match.Window,2,Move.Attack,0,1);Step(0);Step(670);
+  Fight(false);match=t.TestDuel;match.Act(match.Window,2,Move.Attack,0,1);Step(0);Step(t.beat.turnMs+670);
   Check(events.Count==0,"muted impact");
   t.Preferences=3;Start();t.TestDuel.One.HP=new Health(0,1);Step(10000);
   Check(events.Count==0,"observer silence");
@@ -71,6 +89,32 @@ static class EffectTests {
   void Click(int x,int y){t.Click(x,y);Paint();}
   void Save(string id){capture?.Invoke(id);}
   Paint();Check(t.screen==Front.Home&&t.Preferences==3,"startup");
+  var rosterBefore=t.roster.ToArray();
+  void Key(char key){t.Shortcut(key);Paint();}
+  void Vote(char key){Key(key);Key('\r');}
+  Click(575,671);Check(t.screen==Front.Training&&t.game==null,"enter training");
+  Vote('W');Check(t.LessonState.Ask&&t.LessonState.Round==1,"training tie");
+  Vote('Q');Check(t.LessonState.Ask&&t.LessonState.Round==2,"training loss");
+  for(int wins=0;wins<=2;wins++){
+   Click(1080,90);Check(t.TrainingStep==0&&t.LessonState.Round==1,"training reset");
+   Click(450,512);Click(820,511);Save("LearnVote");Click(630,605);
+   Check(t.LessonState.Mine,"training move ready");
+   Key('M');t.CancelAction();Paint();Click(900,272);
+   Check(t.TrainingStep==0,"cancel movement");
+   Click(450,512);Save("LearnMove");Click(871,259);
+   Check(t.TrainingStep==1&&t.LessonState.Me.Place==t.LessonState.Fighters[1].Place,"training moved");
+   Vote('E');Key('A');Save("LearnAttack");Click(790,276);Check(t.TrainingStep==1,"no ally attack");
+   Click(978,276);Check(t.LessonState.Fighters[1].HealthFill==.75f,"training attack");
+   Vote('E');Key('1');Save("LearnTransform");Click(633,604);
+   Check(t.LessonState.Stage==DuelPhase.Judge,"training judge");
+   Vote('W');Vote(wins>0?'E':'Q');Save("LearnJudge");
+   Vote(wins>1?'E':'Q');
+   Check(t.TrainingStep==3&&t.LessonState.Me.Form==(wins==0?Form.Weak:wins==1?Form.Normal:Form.Complete),"training form");
+   Save("LearnFinish");
+  }
+  Click(182,92);Check(t.screen==Front.Home&&t.LessonState==null&&t.game==null&&t.roster.SequenceEqual(rosterBefore),"training leave");
+  Click(1150,667);Click(1030,90);Check(t.screen==Front.Training,"guide entry");Click(180,89);
+  Console.WriteLine("PASS training input, cancel, movement, attack, three forms, reset, exit and roster");
   Click(300,407);Click(950,670);Check(t.screen==Front.Codex,"codex");
   Click(1150,40);Check(t.screen==Front.Codex,"no background click");
   Click(244,172);Save("CodexDragon");Click(494,175);Save("CodexMage");
@@ -81,11 +125,19 @@ static class EffectTests {
   Click(630,568);Click(418,382);Click(614,570);Click(651,367);
   Click(715,174);Save("GuideMoves");Click(1000,172);Save("GuideEnd");
   Click(505,171);Save("GuideOrder");Click(180,89);
-  Click(1145,39);Click(764,176);Click(930,425);Click(938,485);
-  Check(t.Preferences==14&&t.screen==Front.Settings,"settings");Save("Settings");
-  Click(860,610);Click(185,489);Click(1005,620);t.Tick(Table.RevealMs);
+  void Hover(int x,int y){t.PointAt(x,y);Paint();}
+  Hover(1100,38);Click(1100,38);
+  Check(!t.GearVisible&&t.screen==Front.Home&&t.roster[t.localSeat-1]==Hero.Mimic,"no portrait action after selection");
+  Save("HomeAfterSelection");
+  Hover(1100,135);Check(!t.GearVisible,"no invisible panel");
+  Hover(1242,30);Check(t.GearVisible,"open on hover");Click(1242,30);Check(t.GearVisible,"click not toggle");
+  Hover(1180,46);Hover(1100,132);Check(t.GearVisible,"diagonal bridge");
+  Click(1100,130);Click(1100,298);Click(1100,341);
+  Check(t.Preferences==14&&t.screen==Front.Home&&t.GearVisible,"settings");Save("Settings");
+  Hover(-1,-1);Check(!t.GearVisible,"leave window");
+  Click(185,489);Hover(1242,30);Check(t.GearVisible,"selection hover");Save("SelectSettings");Hover(600,400);Click(1005,620);t.Tick(Table.RevealMs);
   Check(t.game!=null&&t.records&&t.cam.mode==-2&&!t.music&&t.revealSound,"settings applied");
-  t.Menu();Paint();Click(1000,32);Click(1145,39);Click(360,610);
+  t.Menu();Paint();Click(1000,32);Hover(1242,30);Click(1100,413);Hover(500,400);
   Check(t.Preferences==3,"defaults");
   Console.WriteLine("PASS home, mode selection, codex, practice, preferences and return");
  }
@@ -94,18 +146,55 @@ static class EffectTests {
   void Step(int ms){time+=ms;t.Tick(time);t.Paint(ink);}
   void Click(int x,int y){t.Click(x,y);Step(0);}
   void Save(string id){capture?.Invoke(id);}
-  Step(0);Click(202,482);Click(1051,402);Save("Dragon");
+  Step(0);Click(202,482);for(int j=0;j<4;j++){Click(718+j*110,402);Save("Ignis"+j);
+   Click(1144,350);Check(t.Inspecting&&t.cam.zoom>1.3f,"inspect");
+   var batches=t.sky.pawns[0].faces.Values.OfType<Sky.SmoothGroup>().ToArray();
+   if(batches.Length>0)Check(batches.All(b=>b.atlas==4+j&&b.Count<=60000)&&batches.Sum(b=>b.Count)>=450000,"showcase detail");
+   if(Sky.IgnisAnimated){
+    var pieces=batches.OfType<Sky.DragonBatch>().ToArray();
+    Check(pieces.Length>0&&pieces.Any(part=>part.Blended),"Ignis rig");
+    var dragon=t.sky.pawns[0];
+    foreach(var clip in new[]{Sky.Motion.Idle,Sky.Motion.Hop,Sky.Motion.Strike,Sky.Motion.Hit,Sky.Motion.Transform,Sky.Motion.Defeat}){
+     dragon.clip=clip;
+     for(int k=0;k<=20;k++){
+      dragon.phase=k/20f;
+      foreach(var joint in pieces[0].bones){
+       joint.Sample(dragon,k*.2,out var pos,out var x,out var y,out var z);
+       float norm=x.x*x.x+x.y*x.y+x.z*x.z;
+       Check(norm>.55f&&norm<1.65f&&Math.Abs(pos.y)<200,"Ignis joint transform");
+      }
+     }
+    }
+    dragon.clip=Sky.Motion.Idle;dragon.phase=0;
+   }
+   Save("Inspect"+j);Click(423,645);Check(t.Inspecting,"change inspected form");
+   if(j%2==0)t.CancelAction();else Click(1060,29);
+   Step(0);Check(!t.Inspecting&&t.cam.zoom==1,"leave inspection");}
+  Click(1051,402);Save("Dragon");
   Click(1000,620);Step(999);Check(t.Lineup&&t.game==null,"duel preview");Save("Duel");
   Click(1120,620);Check(t.RoundIntro&&t.TestDuel.One.Form==Form.Initial,"initial form");
   t.Menu();Step(0);Click(720,30);Step(120);
   Check(t.roster.Length==4,"team mode");Save("Team");
-  Click(290,639);Save("Mage");Click(1110,460);Save("Skills");
+  Click(290,639);Save("Mage");Click(1144,350);
+  Check(t.Inspecting,"mage inspect");
+  var mage=t.sky.pawns[0].faces.Values.OfType<Sky.SmoothGroup>().ToArray();
+  if(Sky.AurienMask!=null)Check(mage.All(b=>b.atlas==Sky.AurienAtlas&&b.Count<=60000)&&mage.Sum(b=>b.Count)==3*Sky.AurienMask.Length,"mage geometry");
+  Save("InspectAurien");t.CancelAction();Step(0);Click(1110,460);Save("Skills");
   Click(1050,620);Check(!t.Lineup,"modal input");Click(640,570);
-  Click(490,639);Click(120,400);Click(923,402);Save("Slime");
+  Click(490,639);Click(120,400);Save("MimicSelect");Click(1144,350);
+  Check(t.Inspecting,"Mimic inspection");
+  for(int j=0;j<5;j++){
+   Click(330+j*148,642);Save("InspectMimic"+j);
+  }
+  t.CancelAction();Step(0);Click(760,402);Save("Slime");
   Click(720,635);Click(140,220);Check(t.roster[3]==t.roster[0],"duplicate");
   Click(1020,621);Step(640);Save("Duplicates");
   Click(150,631);Check(!t.Lineup&&t.select==3,"return");
-  Click(355,425);Save("Mort");Click(1010,621);Step(1550);Save("Lineup");
+  Click(355,425);Save("MortSelect");Click(1144,350);
+  Check(t.Inspecting,"Mort inspection");
+  var doctor=t.sky.pawns[0].faces.Values.OfType<Sky.SmoothGroup>().ToArray();
+  if(Sky.MortLoaded)Check(doctor.Length>0&&doctor.All(b=>b.atlas==Sky.MortAtlas&&b.Count<=60000)&&doctor.Sum(b=>b.Count)>450000,"Mort model");
+  Save("InspectMort");t.CancelAction();Step(0);Click(1010,621);Step(1550);Save("Lineup");
   Step(Table.RevealMs-1551);Check(t.game==null&&t.Lineup,"early start");
   Step(1);Check(t.RoundIntro&&!t.Lineup&&t.TestDuel.Fighters.Count==4,"team start");
   Check(!t.TestDuel.Fighters[2].Revived&&t.TestDuel.Fighters[3].Hero==Hero.Mort,"seat mapping");
@@ -168,19 +257,53 @@ static class EffectTests {
   long now=0;
   void Paint(){t.Tick(now);t.Paint(ink);}
   void Advance(int ms){now+=ms;Paint();}
-  void Save(string id){if(capture!=null)capture(id);}
+  void Save(string id){
+   var light=new LightCheck();if(id=="StatusFreeze")t.Paint(light);else t.CheckLight(light);
+   void Require(LightShape shape){Check(light.shapes.Contains(shape),id+" missing "+shape);}
+   if(id=="Rebirth"){Require(LightShape.Drop);Require(LightShape.Rune);}
+   if(id=="MistPoisonTouch"||id=="MistPoison")Require(LightShape.Fog);
+   if(id=="Breath"&&Sky.IgnisAnimated)Require(LightShape.Flame);
+   if(id=="Miss")Check(!light.shapes.Contains(LightShape.Ring),"no blast on miss");
+   if(id=="Silence"||id=="SilenceLock"||id=="SilenceStart")Check(t.links.Count>0,"chain mesh");
+   if(id=="StatusFreeze")Require(LightShape.Link);
+   if(id=="SilenceEnd")Check(t.links.Count>0,"persistent chains");
+   if(id=="PoisonTouchEnd")Check(t.magic[15].points.Count>0,"persistent venom");
+   if(id=="Copy")Check(t.magic[13].points.Count>0,"copy strands");
+   if(id.EndsWith("Ignite"))Require(LightShape.Tongue);
+   if(id.EndsWith("Cover"))Check(t.magic[17].uv.Count+t.magic[18].uv.Count>1000,"vortex surface");
+   if(id.EndsWith("Unwind")||id.EndsWith("Fade")){
+    var shell=t.magic[t.TestDuel.One.Form==Form.Complete?18:17];
+    Check(shell.burn>0&&shell.burn<291&&t.magic[7].points.Count>0,"burn and sparks");
+   }
+   if(id.EndsWith("Cinders"))Check(t.magic[17].points.Count+t.magic[18].points.Count==0&&t.magic[9].points.Count>0,"only sparks remain");
+   if(id=="Pull"){Check(t.magic[19].uv.Count>3500,"orbital mesh");Require(LightShape.Star);Require(LightShape.Lens);
+    var disk=t.magic[19].points;
+    var rim=disk.Take(112).Select(p=>.6f*p.y+.8f*p.z);
+    Check(rim.Max()-rim.Min()>Sky.Radius(t.roster.Length)*1.8f,"disk depth");
+    Check(t.magic[3].Visible&&t.magic[3].orbitScale>Sky.Radius(t.roster.Length),"horizon covers platform");Check(t.magic[3].points.Count>0,"hole");}
+   if(id=="WindPair12")Require(LightShape.Star);
+   if(id=="Pair01"||id=="Pair30")Require(LightShape.Edge);
+   if(t.Holding||t.RoundIntro)Check(light.total==0,"effect leaked into hold or intro");
+   if(capture!=null)capture(id);
+  }
   void Resolve(params Hand[] hands){
    var d=t.TestDuel;var seats=d.Participants.ToArray();
    int w=d.Window;
    foreach(int seat in seats)Check(d.Submit(w,seat,hands[seat-1],d.Deadline-15000),"submit");
-   Paint();Advance(1650);Check(t.CanConfirm,"confirmation");
-   t.Click(640,536);Paint();
+   Paint();t.Shortcut('\r');Check(t.Showing,"no skipping flip");
+   Advance(1650);Check(t.CanConfirm,"confirmation");
+   t.PointAt(1242,30);t.Shortcut('\r');Check(t.Showing,"hover blocks result confirmation");
+   t.PointAt(-1,-1);t.Shortcut('\r');Paint();Check(!t.Showing,"Enter confirms result");
   }
-  void Begin(Hero hero,bool dragon=false,bool ranged=false){
-   t.roster=new[]{hero,Hero.Aurien,Hero.Mimic,Hero.Mort};
+  void Begin(Hero hero,bool dragon=false,bool ranged=false,Hero? opponent=null){
+   t.roster=new[]{hero,Hero.Aurien,opponent??Hero.Mimic,Hero.Mort};
+   if(opponent.HasValue){
+    var others=new[]{Hero.Ignis,Hero.Aurien,Hero.Mimic,Hero.Mort}.Where(h=>h!=hero&&h!=opponent.Value).ToArray();
+    t.roster[1]=others[0];t.roster[3]=others[1];
+   }
    t.Begin();var d=t.TestDuel;
    d.One.Place=Location.A;d.Two.Place=Location.C;
-   d.Fighters[2].Place=ranged?Location.B:Location.A;d.Fighters[3].Place=Location.A;
+   d.Fighters[2].Place=ranged?Location.B:Location.A;d.Fighters[3].Place=opponent.HasValue?Location.B:Location.A;
    if(dragon){
     d.One.Form=Form.Complete;d.One.Power=new Health(2,1);
     d.Fighters[2].HP=new Health(1,1);
@@ -212,16 +335,95 @@ static class EffectTests {
   }
   void Act(Move move,int target=0){
    var d=t.TestDuel;
-   Check(d.Act(d.Window,1,move,d.Deadline-15000,target),"action "+move);
+   Check(d.Act(d.Window,1,move,t.GameClock,target),"action "+move);
    Paint();
   }
   void Expect(Fx fx,int at,string name){
    Check(t.Playing&&t.beat.kind==fx,"expected "+name);
    int duration=t.beat.time,w=t.TestDuel.Window;
-   Advance(at);Save(name);
+   if(fx==Fx.Transform||fx==Fx.Pull){
+    float prev=0;
+    for(int n=0;n<=duration;n++){
+     float phase=t.beat.Phase(n);
+     Check(phase>=prev-.000001f&&phase-prev<.001f,"smooth phase "+name);
+     prev=phase;
+    }
+    Check(prev==1,"motion reaches end");
+   }
+   if(fx==Fx.Transform){
+    int first=t.beat.PhaseMs(.06f);at=t.beat.PhaseMs(.14f);
+    Advance(first);Save(name+"Ignite");Advance(at-first);
+   }else if(fx==Fx.Silence||fx==Fx.Pull){
+    int start=fx==Fx.Pull?duration/4:t.beat.PhaseMs(.2f);
+    at=t.beat.PhaseMs(.43f);
+    Advance(start);Save(name+"Start");Advance(at-start);
+   }else{
+    at+=t.beat.turnMs;Advance(at);
+   }
+   Save(name);
+   if(Sky.GelAnimated){
+    if(fx==Fx.Bounce)Check(t.sky.pawns[t.beat.a].clip==Sky.Motion.Strike,"Mimic strike");
+    if(fx==Fx.Copy)Check(t.sky.pawns[t.beat.b].clip==Sky.Motion.Absorb,"Mimic copy");
+    if(fx==Fx.Rebirth)Check(t.sky.pawns[t.beat.a].clip==Sky.Motion.Rebirth,"Mimic rebirth");
+   }
+   if(Sky.IgnisAnimated&&t.roster[t.beat.a]==Hero.Ignis&&(fx==Fx.Breath||fx==Fx.Claw||fx==Fx.Transform)){
+    var source=t.sky.pawns[t.beat.a];
+    Check(source.clip==(fx==Fx.Transform?Sky.Motion.Transform:Sky.Motion.Strike),"Ignis clip "+name);
+    if(fx==Fx.Breath)Check(Sky.DragonMouth(source).y>source.y+10,"breath origin");
+   }
+   if(t.roster[t.beat.a]==Hero.Aurien&&(fx==Fx.Bolt||fx==Fx.Silence||fx==Fx.Pull)){
+    var caster=t.sky.pawns[t.beat.a];
+    Check(caster.clip==(fx==Fx.Bolt?Sky.Motion.Strike:fx==Fx.Pull?Sky.Motion.Pull:Sky.Motion.Silence)&&caster.phase>0&&caster.phase<1,"Aurien motion "+name);
+    if(caster.faces.Values.OfType<Sky.JointBatch>().Any()){
+     var tip=Sky.StaffTip(caster);
+     Check(tip.y>caster.y+30&&tip.y<caster.y+150,"Aurien focus "+name);
+    }
+   }
+   if(fx==Fx.Poison||fx==Fx.Blade){
+    var pawn=t.sky.pawns[t.beat.a];
+    var expected=fx==Fx.Blade?Sky.Motion.Strike:name=="PoisonTouch"?Sky.Motion.Venom:Sky.Motion.Throw;
+    Check(pawn.clip==expected,"Mort clip "+name);
+    if(expected==Sky.Motion.Venom){
+     Check(pawn.phase*33>10&&pawn.phase*33<17,"short toss in flight");
+     var target=t.sky.pawns[t.beat.b];
+     Check(Math.Abs(pawn.x+pawn.throwTarget.x-target.x)<.01&&Math.Abs(pawn.z+pawn.throwTarget.z-target.z)<.01,"short toss aimed at victim");
+    }
+   }
    t.Click(175,610);
    Check(t.Playing&&t.TestDuel.Window==w,"action during animation");
+   if(fx==Fx.Poison){
+    Advance(775+t.beat.turnMs-at);at=775+t.beat.turnMs;Save("Mist"+name);
+   }
+   if(fx==Fx.Silence||fx==Fx.Pull){
+    if(fx==Fx.Silence){
+     Check(t.links.Select(l=>l.strand).Distinct().Count()==4,"four separate chains");
+     int wrapping=t.beat.PhaseMs(.65f);
+     int earlier=t.links.Count;
+     Advance(wrapping-at);at=wrapping;Save("SilenceWrap");
+     Check(t.links.Count>earlier,"chains extend");
+    }
+    int locked=fx==Fx.Pull?t.beat.PhaseMs(.69f):t.beat.PhaseMs(.94f);
+    Advance(locked-at);at=locked;Save(name+"Lock");
+    if(fx==Fx.Silence){
+     Check(t.links.Count>=32,"full binding");
+     foreach(var link in t.links){
+      Pt a=link.axis,b=link.side;
+      Check(Math.Abs(a.x*b.x+a.y*b.y+a.z*b.z)<.001f&&a.x*a.x+a.y*a.y+a.z*a.z>.0001f,"orthogonal rigid link");
+     }
+    }
+   }
+   if(fx==Fx.Transform){
+    Advance(t.beat.PhaseMs(.20f)-at);at=t.beat.PhaseMs(.20f);Save(name+"Rising");
+    Advance(t.beat.PhaseMs(.30f)-at);at=t.beat.PhaseMs(.30f);Save(name+"Cover");
+    Advance(t.beat.PhaseMs(.38f)-at);at=t.beat.PhaseMs(.38f);Save(name+"Unwind");
+    Advance(t.beat.PhaseMs(.42f)-at);at=t.beat.PhaseMs(.42f);Save(name+"Fade");
+    Advance(t.beat.PhaseMs(.46f)-at);at=t.beat.PhaseMs(.46f);Save(name+"Cinders");
+    Advance(t.beat.PhaseMs(.60f)-at);at=t.beat.PhaseMs(.60f);Save(name+"Roar");
+    Check((t.shock>0)==(t.TestDuel.One.Form==Form.Complete),"roar shock");
+   }
    Advance(duration-at);
+   if(fx==Fx.Pull)Check(!t.magic[3].Visible&&!t.magic[20].Visible&&!t.magic[21].Visible,"pull cleared");
+   if(fx==Fx.Transform)Check(t.shock==0&&t.magic[9].points.Count==0,"morph cleanup");
   }
   void Hold(string name){
    Check(t.Holding&&!t.RoundIntro&&t.draw==null,"hold "+name);
@@ -230,6 +432,69 @@ static class EffectTests {
    Advance(999);Check(t.Holding&&t.GameClock==time,"hold timer");
    Advance(1);Check(!t.Holding&&t.GameClock==time,"resume");
   }
+  t.roster=Enumerable.Repeat(Hero.Ignis,4).ToArray();t.Begin();
+  foreach(var f in t.TestDuel.Fighters){f.Place=Location.A;f.Form=Form.Complete;}
+  t.SetupPreview();Advance(Table.RoundMs);Advance(400);
+  Resolve(Hand.Rock,Hand.Rock,Hand.Scissors,Hand.Scissors);
+  Advance(400);Resolve(Hand.Rock,Hand.Scissors);Advance(500);Save("FourDragons");
+  Check(t.sky.pawns.Count==4&&t.sky.pawns.All(a=>a.faces.Values.All(g=>g.Count<65535)&&a.faces.Values.Sum(g=>g.Count)<451000),"four dragons mesh budget");
+  t.cam.mode=0;Advance(1);Advance(480);Save("FourDragonsClose");
+  t.Shortcut('A');Paint();
+  var target=t.sky.pawns[2];
+  int tagX=t.cam.X(target.x)-(int)(41*t.cam.zoom);
+  int tagY=t.cam.Y(target.y,target.z)-2*(int)(41*t.cam.zoom)-9+(int)(41*t.cam.zoom)/2;
+  t.Click(tagX,tagY);Paint();Check(!t.game.Mine,"crowded dragon label click");
+  if(t.sky.pawns[0].faces.Values.Any(batch=>batch is Sky.SmoothGroup))
+   Check(t.sky.pawns[0].faces.Values.Sum(batch=>batch.Count)>=240000,"refined adult mesh");
+  Console.WriteLine("PASS four Ignis on same island, triangles per dragon "+t.sky.pawns[0].faces.Sum(pair=>pair.Value.Count)/3);
+  foreach(int count in new[]{2,4}){
+   var sim=new Combat(Enumerable.Repeat(Hero.Mimic,count).ToArray(),88);
+   Check(sim.d.Fighters.All(f=>f.HealthFill==1f&&f.ReserveFill==.25f),"Mimic 4 + 1");
+   var m=sim.Rules.One;
+   Check(m.MaxHP==4,"Mimic max");m.HP=new Health(0,1);
+   Check(m.TryRevive()&&m.MaxHP==1,"Mimic revive");sim.Refresh();
+   Check(sim.d.Me.HealthFill==.25f&&sim.d.Me.ReserveFill==0,"Mimic revived bars");
+  }
+  Console.WriteLine("PASS Mimic 1v1 and 2v2 full initial HP, reserve, revival and meters");
+  Begin(Hero.Ignis,true,true);t.cam.mode=0;Advance(1);Advance(480);
+  Check(Math.Abs(t.cam.zoom-2.95f)<.001,"two on island zoom");Save("PairClose");
+  t.cam.mode=-1;Advance(1);Advance(480);Check(t.cam.zoom==1,"restore overview");
+  {
+   var heroes=new[]{Hero.Mimic,Hero.Ignis,Hero.Aurien,Hero.Mort};
+   var sim=new Combat(heroes,119);
+   var board=new Sky();
+   var m=sim.Rules.One;
+   int Geometry(int caster=0){
+    sim.Refresh();board.Build(sim,heroes,caster);
+    return board.pawns[0].faces.Values.OfType<Sky.SmoothGroup>().Where(q=>q.atlas==Sky.MimicAtlas).Sum(q=>q.Count);
+   }
+   int original=Geometry();
+   if(original>0){
+    var beads=board.pawns[0].faces.Values.OfType<Sky.Bubble>().ToArray();
+    Check(beads.Length==18,"gel bubbles");
+    foreach(var bead in beads){
+     float lo=100,hi=-100;
+     for(int sample=0;sample<=240;sample++){
+      var delta=bead.Offset(sample*.1,0);
+      lo=Math.Min(lo,delta.y);hi=Math.Max(hi,delta.y);
+      Check(Math.Abs(delta.x)<1&&Math.Abs(delta.y)<3.5,"gel drift bounds");
+     }
+     Check(hi-lo>.35,"gel drift");
+    }
+    m.ApplyCopy(sim.Rules.Two,1);Check(Geometry()==original,"reserve only");
+    m.ApplyCopy(sim.Rules.Two,2);int single=Geometry();Check(single>original,"dragon jewel");
+    m.ApplyCopy(sim.Rules.Fighters[2],2);int dual=Geometry();Check(dual>single,"mage jewel");
+    m.Form=Form.Complete;int drake=Geometry();Check(drake>dual,"dragon parts");
+    Check(Geometry(1)>drake&&Geometry()==drake,"temporary beard");
+    m.ApplyCopy(sim.Rules.Fighters[3],2);Check(Geometry()>drake,"third jewel");
+    m.HP=new Health(0,1);Check(m.TryRevive()&&Geometry()<original&&Geometry()>0,"rebirth model");
+    Check(!board.pawns[0].faces.Values.OfType<Sky.Bubble>().Any(),"gel cleared on revival");
+    Console.WriteLine("PASS 18 floating bubbles, motion bounds and removal on revival");
+    Console.WriteLine("PASS Mimic reserve, copied cores, drake, cast and revived mesh");
+   }
+  }
+  Begin(Hero.Mort);Save("MortBattle");
+  Begin(Hero.Mimic);Save("MimicInitial");
   Begin(Hero.Aurien);
   t.PointAt(460,578);Paint();Check(t.TestTip.Contains("按 1"),"silence hover");Save("SkillInfo");
   t.Shortcut('1');Paint();Check(t.TestPick==Move.Silence,"skill hotkey");
@@ -263,7 +528,7 @@ static class EffectTests {
   var preview=t.TestDuel;
   preview.One.HP=new Health(2,1);preview.One.PoisonSource=4;preview.One.PoisonRound=0;
   t.RefreshTest();Paint();
-  Check(t.game.d.Me.HealthFill==.5f&&t.game.d.Fighters[2].HealthFill==.75f&&t.game.d.Fighters[2].ReserveFill==.25f,"four-unit meters");
+  Check(t.game.d.Me.HealthFill==.5f&&t.game.d.Fighters[2].HealthFill==1f&&t.game.d.Fighters[2].ReserveFill==.25f,"four-unit meters");
   var attack=t.game.Options().First(v=>v.move==Move.Attack&&v.target==4);
   int originalWindow=preview.Window;
   t.CheckAction(attack,false,true);Paint();Save("AttackTarget");
@@ -287,6 +552,7 @@ static class EffectTests {
   t.roster=new[]{Hero.Ignis,Hero.Mort};
   t.Begin();Advance(Table.RoundMs);Advance(400);
   Resolve(Hand.Rock,Hand.Scissors);
+  Save("DuelArena");
   Act(Move.Transform);
   for(int i=0;i<2;i++){Advance(400);Resolve(Hand.Rock,Hand.Scissors);}
   Expect(Fx.Transform,600,"DuelTransform");
@@ -294,7 +560,34 @@ static class EffectTests {
   Check(t.RoundIntro&&t.TestDuel.Round==2&&t.draw==null,"duel transition");
   Advance(750);Save("DuelRound");Advance(750);Advance(400);
   Check(t.Choosing&&t.TestDuel.Deadline-t.GameClock==15000,"duel decision");
+  t.Shortcut('\r');Check(t.Choosing&&t.hand==0,"enter without selection");
+  t.Shortcut('Q');Paint();Check(t.hand==Hand.Scissors&&t.Choosing,"select scissors");
+  t.PointAt(1240,30);Paint();t.Shortcut('W');t.Shortcut('\r');
+  Check(t.hand==Hand.Scissors&&t.Choosing,"settings block vote");t.PointAt(500,400);Paint();
+  t.Click(300,30);Paint();t.Shortcut('E');t.Shortcut('\r');
+  Check(t.hand==Hand.Scissors&&t.Choosing,"peek block vote");t.CancelAction();Paint();
+  t.Shortcut('W');Paint();Check(t.hand==Hand.Rock&&t.Choosing,"change rock");Save("DrawChoice");
+  t.Shortcut('E');Paint();Check(t.hand==Hand.Paper&&t.Choosing,"change paper");
+  t.Shortcut('\r');Paint();Check(!t.Choosing,"lock key");
+  t.Shortcut('Q');t.Shortcut('\r');Check(t.hand==Hand.Paper,"locked remains paper");
+  Console.WriteLine("PASS draw keyboard change, settings, peek, explicit confirmation and lock");
   Console.WriteLine("PASS duel transform -> 2000ms hold -> 1500ms round -> 400ms opening -> 15000ms choice");
+  if(Sky.IgnisAnimated){
+   foreach(var form in new[]{Form.Weak,Form.Normal}){
+    Begin(Hero.Ignis);t.TestDuel.One.Form=form;t.SetupPreview();Act(Move.Attack,3);
+    Advance(421);Check(t.sky.pawns[0].clip==Sky.Motion.Strike,"Ignis form attack");
+    Save(form==Form.Weak?"Egg":"Normal");Advance(419);
+   }
+   Console.WriteLine("PASS Ignis weak and normal attack clips");
+  }
+  for(int wins=0;wins<2;wins++){
+   Begin(Hero.Ignis);Act(Move.Transform,3);
+   for(int i=0;i<2;i++){
+    Advance(400);var other=i<wins?Hand.Scissors:Hand.Paper;Resolve(Hand.Rock,0,other,other);
+   }
+   string form=wins==0?"Weak":"Normal";
+   Expect(Fx.Transform,400,form);Hold(form);
+  }
   Begin(Hero.Ignis,true);
   Preview(Move.Attack,4,"PlanReverse","P4 莫尔特");
   Preview(Move.Attack,3,"PlanBreath","直接命中",true);
@@ -306,11 +599,13 @@ static class EffectTests {
   Check(!t.TurnCaption().Contains("待行动"),"queue advanced");
   Begin(Hero.Aurien);Preview(Move.Pull,0,"PlanPull","随机");
   Preview(Move.Silence,4,"PlanSilence","下一回合");Act(Move.Pull);Expect(Fx.Pull,510,"Pull");Hold("Pull");
+  Begin(Hero.Mort);Act(Move.Poison,4);
+  Expect(Fx.Poison,450,"PoisonTouch");Hold("PoisonTouch");
   Begin(Hero.Mort,false,true);
   Preview(Move.Travel,0,"PlanMove","移动");
   Preview(Move.Poison,4,"PlanNear","直接中毒");
   t.records=true;Paint();Preview(Move.Poison,3,"PlanPoison","异地判定",true);t.records=false;Advance(400);Resolve(Hand.Rock,0,Hand.Scissors);
-  Expect(Fx.Poison,302,"Poison");Hold("Poison");
+  Expect(Fx.Poison,410,"Poison");Hold("Poison");
   foreach(var hero in new[]{Hero.Ignis,Hero.Aurien,Hero.Mimic}){
    Begin(hero);
    if(hero==Hero.Mimic)Preview(Move.Copy,2,"PlanCopy","队友");
@@ -338,10 +633,79 @@ static class EffectTests {
   t.CheckAction(t.game.Options().First(v=>v.move==Move.Detox),false);
   Advance(400);Check(t.CheckHint()!=null&&t.TestDuel.Deadline-t.GameClock==14600,"hover countdown");
   t.PointAt(-1,-1);
+  if(Sky.GelAnimated){
+   Begin(Hero.Mimic);
+   t.CheckAction(t.game.Options().First(v=>v.move==Move.Travel));Paint();
+   Advance(295);Check(t.sky.pawns[0].clip==Sky.Motion.Hop,"Mimic hop");Save("Hop");
+   Begin(Hero.Ignis);
+   var secondLife=t.TestDuel.Fighters[2];secondLife.HP=new Health(0,1);
+   Check(secondLife.TryRevive(),"reserve");t.SetupPreview();Act(Move.Attack,3);
+   Advance(550+t.beat.turnMs);Check(t.sky.pawns[2].clip==Sky.Motion.Hit,"Mimic hit");Save("GelHit");
+   Advance(290);Advance(880);Check(t.sky.pawns[2].clip==Sky.Motion.Melt,"Mimic death");Save("Melt");
+   Advance(720);Check(t.sky.pawns[2]==null,"Mimic removed");
+   Console.WriteLine("PASS Mimic travel, strike, absorb, hit, rebirth and death");
+  }
+  Begin(Hero.Ignis,true,true);
+  Act(Move.Attack,3);Advance(400);Resolve(Hand.Scissors,0,Hand.Rock);
+  Check(t.beat!=null&&t.beat.kind==Fx.Breath&&t.beat.failed,"miss before second breath");
+  Advance(625+t.beat.turnMs);Check(t.sky.pawns[2].clip==Sky.Motion.Idle,"no hit on miss");Save("Miss");
+  Advance(315);Check(t.beat!=null&&!t.beat.failed&&t.beat.b==3,"second breath target");
+  Advance(740+t.beat.turnMs);Check(t.sky.pawns[3].clip==Sky.Motion.Hit,"second breath hit");Save("Follow");
+  Advance(430);
+  Console.WriteLine("PASS missed breath -> second target reaction");
+  // Exercise the actual action flow including duplicate pairHeroes, not just isolated poses.
+  var pairHeroes=new[]{Hero.Ignis,Hero.Aurien,Hero.Mimic,Hero.Mort};
+  foreach(var attacker in pairHeroes)foreach(var defender in pairHeroes){
+   Begin(attacker,opponent:defender);
+   t.cam.mode=0;Advance(1);Advance(480);
+   int strikes=0;
+   void CountStrike(string cue){if(cue=="Strike")strikes++;}
+   t.PlaySound+=CountStrike;
+   Act(Move.Attack,3);
+   var source=t.sky.pawns[0];var defendingPawn=t.sky.pawns[2];
+   float x=defendingPawn.x,z=defendingPawn.z;
+   int duration=t.beat.time,contact=t.beat.PhaseMs(Beat.Contact);
+   var id="Pair"+(int)attacker+(int)defender;
+   int turn=t.beat.turnMs;
+   if(turn>0){
+    Advance(turn/2);Check(strikes==0&&source.clip==Sky.Motion.Idle,id+" turn before attack");
+    Advance(turn-turn/2);
+   }
+   var front=source.Rotate(new Pt((float)Math.Sin(source.bindYaw),(float)(Math.Cos(source.bindYaw)*Math.Sin(source.tilt)),(float)(Math.Cos(source.bindYaw)*Math.Cos(source.tilt))));
+   Check(Math.Abs(front.x*(z-source.z)-front.z*(x-source.x))<.05&&front.x*(x-source.x)+front.z*(z-source.z)>0,id+" faces opponent");
+   Save("Aim"+id);
+   Advance(341);Save("Wind"+id);Advance(contact-turn-342);
+   Check(defendingPawn.clip==Sky.Motion.Idle&&strikes==0,id+" early reaction");
+   Advance(1);
+   Check(defendingPawn.clip==Sky.Motion.Hit&&strikes==1,id+" impact");
+   Check(source.clip==Sky.Motion.Strike,id+" attack");
+   Advance(96);
+   foreach(var unit in t.sky.pawns){
+    var ring=unit.marker;
+    Check(ring!=null&&ring.x==unit.x&&ring.z==unit.z&&ring.y==4.6f&&ring.faces.Values.Single().Count==6,"flat marker follows actor");
+   }
+   Check(t.cam.target==0&&t.cam.zoom>2.8f,id+" keep close view");
+   Check(defendingPawn.phase>0&&defendingPawn.phase<1&&defendingPawn.sx==1&&defendingPawn.sy==1&&defendingPawn.sz==1,id+" hit pose");
+   Check(Math.Abs(defendingPawn.x-x)+Math.Abs(defendingPawn.z-z)>1,id+" recoil");
+   Save(id);
+   Advance(duration-contact-96);
+   Check(strikes==1&&!t.Playing&&defendingPawn.clip==Sky.Motion.Idle&&Math.Abs(defendingPawn.x-x)+Math.Abs(defendingPawn.z-z)<.01f,id+" recovery");
+   t.PlaySound-=CountStrike;
+  }
+  Console.WriteLine("PASS 16 attacker/defender pairs: contact, audio, recoil, pose and recovery");
   Console.WriteLine("PASS hover, queue, travel, poison range, detox warning, ally copy and click-through");
   Console.WriteLine("PASS four attacks, transform, silence, pull, copy, ranged poison, breath-revive-breath, full next timer");
  }
 }
+
+
+
+
+
+
+
+
+
 
 
 

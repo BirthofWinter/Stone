@@ -9,6 +9,7 @@ namespace FateInHand.Play {
   internal int HistoryEnd=>End;
   int End=>pinnedEnd<0?PublicCount:Math.Min(pinnedEnd,PublicCount);
   public void ScrollHistory(int rows){
+   if(gear)return;
    if(!records||game==null)return;
    Pin(End+rows);
   }

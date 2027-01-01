@@ -9,7 +9,7 @@ namespace FateInHand.Play {
  // Connections always go back to the responding IP, never a supplied destination.
  internal sealed class LanDirectory:IDisposable {
   const int Port=5073;
-  static readonly byte[] Query={70,73,72,86};
+  static readonly byte[] Query={70,73,72,94};
   internal sealed class Listing {
    internal IPAddress Address;
    internal int Count,Size;
@@ -47,7 +47,7 @@ namespace FateInHand.Play {
      if(!LanLink.Allowed(remote.Address)||IPAddress.IsLoopback(local)!=IPAddress.IsLoopback(remote.Address))continue;
      if(hosting){
       if(room==null||room.Hidden||room.Started||!data.SequenceEqual(Query))continue;
-      byte[] reply={70,73,72,86,(byte)room.Picks.Length,(byte)room.Mask,(byte)(room.Matching?1:0)};
+      byte[] reply={70,73,72,94,(byte)room.Picks.Length,(byte)room.Mask,(byte)(room.Matching?1:0)};
       reply=reply.Concat(local.GetAddressBytes()).ToArray();
       udp.Send(reply,reply.Length,remote);
      }else if(remote.Port==Port&&data.Length==11&&data.Take(4).SequenceEqual(Query)&&data.Skip(7).SequenceEqual(remote.Address.GetAddressBytes())){

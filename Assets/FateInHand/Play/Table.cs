@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using FateInHand.Core;
 namespace FateInHand.Play {
 public abstract class Ink {
+ public virtual void Light(LightShape shape,int color,float x,float y,float w,float h,float opacity,float rotation){}
  public virtual void Icon(int id,int x,int y,int size,bool enabled=true){}
  public virtual void Oval(int x,int y,int rx,int ry,int color,int line=0){}
  public virtual void Art(int x,int y,int w,int h,int a,int b,int sw,int sh){}
@@ -25,9 +26,9 @@ public partial class Table {
 
  long moved;
  readonly Pt[] from=new Pt[4],to=new Pt[4];
- void Place(){
+ void Place(int caster=0){
   int version=sky.revision;var old=sky.pawns.ToArray();
-  sky.Build(game,roster);
+  sky.Build(game,roster,caster);
   if(sky.revision==version)return;
   moved=now;
   for(int i=0;i<sky.pawns.Count;i++){
@@ -68,6 +69,7 @@ public partial class Table {
  }
  public void Click(int x,int y){
   PointAt(x,y);
+  if(gear){ChangeSetting();return;}
   foreach(var a in hits.ToArray().Reverse())if(x>=a.Item1&&y>=a.Item2&&x<a.Item1+a.Item3&&y<a.Item2+a.Item4){
    a.Item5();hits.Clear();Sync();Observe();break;
   }
@@ -88,18 +90,20 @@ public partial class Table {
    ink.Box(392,y,496,31,0x392536);
    ink.Label(392,y,496,31,"P"+late+" 暂无响应，正在等待连接恢复…",16,0xFFE070);
   }
+  PaintSettings();
  }
  void PaintBody(Ink ink){
   hits.Clear();g=ink;
   if(game==null&&screen!=Front.Selection){PaintFront();return;}
   if(game!=null&&!Ending){
+   StatusMist();
    if(Playing){PaintBeat();return;}
    if(draw==null||peek){BattleHud();return;}
   }
   g.Box(0,0,1280,64,dark);
   g.Label(18,0,240,64,"命 运 在 手",29,gold);
-  if(game==null)g.Label(258,0,200,64,"FATE IN HAND   /   0.8.5",14,sub);
-  if(draw==null||peek)Button(1148,13,112,37,music?"音乐  开":"音乐  关",()=>music=!music,false,15);
+  if(game==null)g.Label(258,0,200,64,"FATE IN HAND   /   0.9.16.6",14,sub);
+
   if(game==null){Setup();return;}
   if(Ending){PaintEnding();return;}
   if(draw!=null&&!peek){
@@ -110,7 +114,7 @@ public partial class Table {
    BattleLog();
    if(!Showing)Button(250,13,121,37,"查看战场",()=>peek=true,false,16);
    Button(1010,13,124,37,LeaveText,Menu,false,16);
-   BattleSettings();
+
    return;
   }
  }

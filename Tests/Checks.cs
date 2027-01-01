@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using FateInHand.Core;
@@ -72,7 +72,7 @@ class Checks
         foreach(var game in new[]{solo,teams})
         {
             var m=game.Fighters.Single(f=>f.Hero==Hero.Mimic);
-            Check(game.FavorLimit==5 && m.HP.ToString()=="3" && m.MaxHP==3 && m.Reserve.ToString()=="1","standard");
+            Check(game.FavorLimit==5 && m.HP.ToString()=="4" && m.MaxHP==4 && m.Reserve.ToString()=="1","standard");
         }
         void Roll(Duel game,string input)
         {
@@ -110,11 +110,12 @@ class Checks
             Check(injured.Act(injured.Window,1,Move.Transform,0),"injured transform");
             Roll(injured,"SR");Roll(injured,"SR");
             Check(injured.One.Form==Form.Weak && injured.One.HP.ToString()==hp.ToString()
-                && injured.One.MaxHP==(hero==Hero.Ignis?4:3) && injured.One.Power.ToString()=="1/2","preserve life");
+                && injured.One.MaxHP==4 && injured.One.Power.ToString()=="1/2","preserve life");
         }
-        Console.WriteLine("PASS: V0.4.4 full and injured Ignis, copied form, half damage and solo AI");
+        Console.WriteLine("PASS: V0.9.3 full and injured Ignis, copied form, half damage and solo AI");
     }
 }
+
 
 
 

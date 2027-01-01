@@ -74,7 +74,7 @@ namespace FateInHand.Play {
     g.Dim();g.Box(0,0,1280,64,dark);
     g.Label(18,0,240,64,"命 运 在 手",29,gold);
     g.Label(290,0,580,64,"对 局 结 算",23,white);
-    Button(1148,13,112,37,music?"音乐  开":"音乐  关",()=>music=!music,false,15);
+
     int x=records?302:170;
     int y=roster.Length==2?146:88;
     int bottom=y+168+roster.Length*75;

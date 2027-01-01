@@ -6,10 +6,37 @@ using FateInHand.Core;
 namespace FateInHand.Play {
  public enum Fx { Claw, Bolt, Bounce, Blade, Breath, Transform, Silence, Pull, Copy, Rebirth, Poison, Cleanse, Collapse, Travel, Death, Miss }
  public sealed class Beat {
+  // Shared normalized contact time for the animation, particles, HUD and audio.
+  public const float Contact=.53f;
+  public bool Attack=>kind==Fx.Claw||kind==Fx.Bolt||kind==Fx.Bounce||kind==Fx.Blade||kind==Fx.Breath;
   public Fx kind;
-  public int a,b,time;
+  public int a,b,time,turnMs;
   public bool failed;
-  public Beat(Fx k,int from,int to,int ms,bool miss=false){kind=k;a=from-1;b=to-1;time=ms;failed=miss;}
+  // Extend the vortex only. Preserve the original timing of the roar and recovery.
+  int VortexExtra=>kind==Fx.Transform?2100:0;
+  const float VortexEnd=.46f;
+  public Beat(Fx k,int from,int to,int ms,bool miss=false){kind=k;a=from-1;b=to-1;time=ms+VortexExtra;failed=miss;}
+  public float Phase(long elapsed){
+   if(elapsed>=time)return 1;
+   if(kind!=Fx.Transform)return Math.Max(0,elapsed-turnMs)/(float)(time-turnMs);
+   int original=time-VortexExtra;
+   float split=original*VortexEnd+VortexExtra;
+   // Blend angular speed across the end of the vortex without shifting the roar cue.
+   float d=elapsed-split,slow=VortexEnd/split,fast=1f/original;
+   const float blend=240;
+   if(Math.Abs(d)>=blend)return VortexEnd+d*(d<0?slow:fast);
+   float slope=d<0?slow:fast;
+   float ramp=1-Math.Abs(d)/blend;
+   return VortexEnd+d*(slope+((slow+fast)*.5f-slope)*ramp*ramp);
+  }
+  public int PhaseMs(float t){
+   int low=0,high=time;
+   while(low<high){
+    int middle=(low+high)/2;
+    if(Phase(middle)<t)low=middle+1;else high=middle;
+   }
+   return low;
+  }
   public string Label=>new[]{"烈焰爪击","星辉魔弹","弹跳撞击","利刃斩击","龙息","变身","沉默","牵引","复制","复生","下毒","排毒","毒发","移动","阵亡","判定失败"}[(int)kind];
  }
  public partial class Table {
@@ -98,8 +125,10 @@ namespace FateInHand.Play {
    }
    if(p.Index+1!=p.Total)return;
    switch(p.Kind){
-    case SkillKind.Transform:sequence.Enqueue(new Beat(Fx.Transform,a,a,1320));break;
-    case SkillKind.Silence:sequence.Enqueue(new Beat(Fx.Silence,a,wins==0?a:b,1190));break;
+    case SkillKind.Transform:
+     var form=game.d.Fighters[a-1].Form;
+     sequence.Enqueue(new Beat(Fx.Transform,a,a,form==Form.Complete?4350:form==Form.Normal?3650:3050));break;
+    case SkillKind.Silence:sequence.Enqueue(new Beat(Fx.Silence,a,wins==0?a:b,3450));break;
     case SkillKind.Copy:sequence.Enqueue(new Beat(Fx.Copy,b,a,1310,wins==0));break;
     case SkillKind.Poison:if(!win)sequence.Enqueue(new Beat(Fx.Poison,a,b,900,true));break;
    }
@@ -112,7 +141,7 @@ namespace FateInHand.Play {
    analyzed=d.Window;finalAnalyzed=game.Done;
    if(first){SaveState();return false;}
    var pull=d.Fighters.FirstOrDefault(f=>f.PullUsed&&!pulled[f.Seat-1]);
-   if(pull!=null)sequence.Enqueue(new Beat(Fx.Pull,pull.Seat,pull.Seat,1180));
+   if(pull!=null)sequence.Enqueue(new Beat(Fx.Pull,pull.Seat,pull.Seat,3200));
    else if(previousActor>0&&places[previousActor-1]!=d.Fighters[previousActor-1].Place)
     sequence.Enqueue(new Beat(Fx.Travel,previousActor,previousActor,620));
    foreach(var f in d.Fighters){
@@ -128,17 +157,51 @@ namespace FateInHand.Play {
    if(sequence.Count==0){SaveState();return false;}
    NextBeat();return true;
   }
+  bool swapped,voiced;
+  bool turnSound,keepFacing;
+  float startYaw,targetYaw;
+  static float ShortArc(float a)=>(float)Math.Atan2(Math.Sin(a),Math.Cos(a));
+  bool Aimed=>beat.a!=beat.b&&(beat.Attack||beat.kind==Fx.Poison||beat.kind==Fx.Silence);
+  void Aim(){
+   turnSound=false;
+   if(!Aimed)return;
+   var actor=sky.pawns[beat.a];
+   var src=to[beat.a];var dst=to[beat.b];
+   float dx=dst.x-src.x,dz=dst.z-src.z;
+   startYaw=actor.yaw;
+   float goal=dx*dx+dz*dz<.001f?startYaw:(float)Math.Atan2(dx*Cos(actor.tilt),dz)-actor.bindYaw;
+   float delta=ShortArc(goal-startYaw);
+   targetYaw=startYaw+delta;
+   keepFacing=sequence.Any(other=>other.Attack&&other.a==beat.a);
+   beat.turnMs=Math.Abs(delta)<.01f?0:120+(int)(Math.Abs(delta)*83);
+   beat.time+=beat.turnMs;
+  }
+  void PoseAimed(long elapsed){
+   if(Aimed){
+    var actor=sky.pawns[beat.a];
+    if(elapsed<beat.turnMs){
+     ResetPose();
+     actor.yaw=startYaw+(targetYaw-startYaw)*Ease(elapsed/(float)beat.turnMs);
+     return;
+    }
+    actor.yaw=keepFacing?targetYaw:ShortArc(targetYaw)*(1-Ease((progress-.79f)/.21f));
+   }
+   if(!turnSound){StartBeatAudio();turnSound=true;}
+   Pose(progress);
+  }
   void NextBeat(){
+   swapped=voiced=false;
    hits.Clear();since=now;progress=0;
-   beat=sequence.Dequeue();StartBeatAudio();
+   beat=sequence.Dequeue();
    switch(beat.kind){
     case Fx.Transform:case Fx.Silence:case Fx.Copy:case Fx.Pull:
     case Fx.Poison:case Fx.Cleanse:case Fx.Rebirth:
      skillResult=beat;break;
    }
    if(beat.kind==Fx.Pull||beat.kind==Fx.Travel)Place();
+   if(beat.kind==Fx.Silence&&roster[beat.a]==Hero.Mimic)Place(beat.a+1);
    Array.Copy(health,before,4);
-   Pose(0);
+   Aim();PoseAimed(0);
   }
   void AdvanceAnimation(){
    if(RoundIntro){
@@ -149,13 +212,25 @@ namespace FateInHand.Play {
     if(now-since>=HoldMs)FinishSequence();
     return;
    }
-   progress=Math.Min(1,(now-since)/(float)beat.time);
-   Pose(progress);BeatAudio();
+   progress=beat.Phase(now-since);
+   if(beat.kind==Fx.Transform){
+    if(!swapped&&progress>=.31f){
+     swapped=true;Place();moved=now-1000;
+    }
+    var form=game.d.Fighters[beat.a].Form;
+    if(!voiced&&progress>=(form==Form.Complete?.46f:.58f)){
+     voiced=true;
+     if(form==Form.Complete||form==Form.Normal)Emit(form==Form.Complete?"Roar":"Growl");
+    }
+   }
+   PoseAimed(now-since);BeatAudio();
    if(progress<1)return;
    int b=beat.b;
    if(beat.kind==Fx.Death)gone[b]=true;
+   if(beat.kind==Fx.Rebirth&&roster[b]==Hero.Mimic&&sky.pawns[b]!=null)sky.pawns[b].gelReborn=true;
    health[b]=sequence.Count>0&&sequence.Peek().kind==Fx.Rebirth&&sequence.Peek().b==b?0:Fraction(game.d.Fighters[b]);critical[b]=game.d.Fighters[b].HP.Critical;
    ResetPose();
+   if(beat.kind==Fx.Silence&&roster[beat.a]==Hero.Mimic)Place();
    if(sequence.Count>0){NextBeat();return;}
    // Publish the final models before the next decision can cover them.
    Place();moved=now-1000;Animate();SaveState();
@@ -177,12 +252,13 @@ namespace FateInHand.Play {
    if(beat.kind==Fx.Bounce&&roster[a]==Hero.Ignis)title="蛋壳撞击";
    if(beat.kind==Fx.Transform)title+=" · "+new[]{"初始","弱化","普通","完全"}[(int)d.Fighters[a].Form]+"形态";
    if(beat.failed)title+=" · 判定失败";
+   PaintLight();
    PassiveHud("战斗演出　·　"+title);
    string pair="P"+(a+1)+" "+Names[(int)roster[a]];
    if(a!=b)pair+="    →    P"+(b+1)+" "+Names[(int)roster[b]];
    Frame(299,462,530,39,brass,inkBlack);
    g.Label(305,463,518,34,pair+"    ·    暂停计时",17,pale);
-   g.Box(320,497,(int)(488*(Holding?Unit(1-(now-since)/(float)HoldMs):progress)),2,gold);
+   g.Box(320,497,(int)(488*(Holding?Unit(1-(now-since)/(float)HoldMs):Unit((now-since)/(float)beat.time))),2,gold);
   }
  }
 }

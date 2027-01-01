@@ -9,7 +9,7 @@ namespace FateInHand.Core
 
         public static Duel Standard(Random rng, params Hero[] roster)
         {
-            var match=Trial(rng,roster,false,true,true);
+            var match=Trial(rng,roster,false,true,false);
             match.KeepWeakHealth=true;
             return match;
         }

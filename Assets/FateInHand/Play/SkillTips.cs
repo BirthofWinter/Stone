@@ -7,7 +7,21 @@ namespace FateInHand.Play {
   bool tipEnabled;
   char Hotkey(Move m)=>m==Move.Attack?'A':m==Move.Travel?'M':m==Move.Detox?'D':(char)('1'+Slot(m)-4);
   public void Shortcut(char key){
-   if(game==null||gear||Playing||Ending||draw!=null||!game.Mine)return;
+   if(gear)return;
+   if(game==null&&screen==Front.Training){TrainingKey(key);return;}
+   if(game==null||Playing||Ending)return;
+   if(draw!=null){
+    if(Showing){
+     if(key=='\r'&&CanConfirm&&!peek){CloseResult();Sync();Observe();}
+     return;
+    }
+    if(peek||!Choosing||MatchTime>=game.d.Deadline)return;
+    if(key=='\r'){SubmitChoice(draw);return;}
+    int index="QWE".IndexOf(key);
+    if(index>=0){hand=drawKeys[index];hits.Clear();}
+    return;
+   }
+   if(!game.Mine)return;
    foreach(var o in game.Options()){
     if(o.move==Move.End||Hotkey(o.move)!=key)continue;
     if(pick!=o.move){Choose(o.move,game.d.Window);hits.Clear();}

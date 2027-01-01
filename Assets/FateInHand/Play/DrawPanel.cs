@@ -84,7 +84,7 @@ namespace FateInHand.Play {
   void Sync(){
    if(game==null||Ending||Showing||Playing)return;
    if(draw!=null&&(game.d.Window!=draw.Window||game.Done)){
-    gear=false;peek=false;draw.Finish(game.d);
+    peek=false;draw.Finish(game.d);
     foreach(int seat in draw.Seats){
      Hand h=draw.Hands[seat];
      if(h!=Hand.Timeout)choices[seat-1,(int)h]++;
@@ -96,7 +96,16 @@ namespace FateInHand.Play {
   }
   void CloseResult(){
    if(!Revealed)return;
-   gear=false;SkillEffect(draw);draw=null;hits.Clear();OpenDecision();cam.Tick(game,now,Playing);
+   SkillEffect(draw);draw=null;hits.Clear();OpenDecision();UpdateCamera();
+  }
+  void UpdateCamera(){
+   // The next actor may already be selected in the rules. Keep the visible exchange in frame.
+   if(Playing&&!RoundIntro&&beat!=null&&cam.target>=0&&beat.kind!=Fx.Travel&&beat.kind!=Fx.Pull
+      &&(int)places[beat.a]==cam.target&&(int)places[beat.b]==cam.target){
+    cam.ContinuePan(now);
+    return;
+   }
+   cam.Tick(game,now,Playing);
   }
   void StepFrame(long ms){
    long delta=Math.Max(0,ms-now);now=ms;
@@ -104,7 +113,7 @@ namespace FateInHand.Play {
    if(Ending){TickEnding();return;}
    if(Playing){
     start+=delta;
-    AdvanceAnimation();cam.Tick(game,now,Playing);
+    AdvanceAnimation();UpdateCamera();
     return;
    }
    if(Showing){
@@ -114,7 +123,7 @@ namespace FateInHand.Play {
     if(draw!=null)start+=Math.Min(delta,Math.Max(0,opened+OpenMs-(ms-delta)));
     if(online==null||draw==null||now-opened>=OpenMs)game.Step(now-start);Sync();
    }
-   if(!Playing)Animate();if(!Showing)cam.Tick(game,now,Playing);
+   if(!Playing)Animate();if(!Showing)UpdateCamera();
   }
   const int pale=0xF8DFAB,positive=0xA2E1AE,baseCard=0x142442;
   static readonly string[] handNames={"超时","石头","布","剪刀"};
@@ -143,13 +152,20 @@ namespace FateInHand.Play {
    int src=h==Hand.Rock?716:h==Hand.Scissors?480:950;
    g.Sprite(x,y,w,height,src,439,170,188);
   }
+  static readonly Hand[] drawKeys={Hand.Scissors,Hand.Rock,Hand.Paper};
+  void SubmitChoice(DrawSnapshot panel){
+   if(panel!=draw||peek||gear||!Choosing||hand==0||MatchTime>=game.d.Deadline)return;
+   if(game.Submit(panel.Window,hand,now-start)){hits.Clear();Sync();Observe();}
+  }
   void DrawPanel(){
    var p=draw;bool show=Showing;
    int t=(int)(show?now-flipped:now-opened);
    int y=112+(show?0:(int)(26*Math.Pow(Math.Max(0,1-t/(double)OpenMs),2)));
    g.Dim();
-   Frame(290,y,700,496,0xA98856,0x0D1B32);
-   g.Box(326,y+78,628,1,0x354968);
+   Plate(290,y,700,496);
+   Gem(640,y+4,brass);
+   g.Box(322,y+388,636,1,bronze);
+   g.Box(326,y+78,628,2,bronze);
    g.Label(305,y+9,670,39,p.Title,29,pale);
    g.Label(315,y+48,650,24,"第 "+p.Round+" 回合    /    "+(p.Source!=0?"P"+p.Source+" 发动技能":p.Seats.Length+" 人参与"),16,sub);
    if(show){Results(p,t,y);return;}
@@ -161,7 +177,11 @@ namespace FateInHand.Play {
    bool active=p.Seats.Contains(game.Seat);
    int sec=(int)Math.Max(0,(game.d.Deadline-MatchTime+999)/1000);
    g.Label(824,y+17,145,43,online?.Waiting==true?"同步中":sec+" 秒",22,sec<=5?red:gold);
+   int remaining=(int)Math.Min(15000,Math.Max(0,game.d.Deadline-MatchTime));
+   if(remaining>0)g.Box(326,y+78,Math.Max(1,628*remaining/15000),3,sec<=5?red:gold);
    int n=p.Seats.Length;
+   int submitted=p.Seats.Count(id=>game.d.Submitted(id));
+   g.Label(308,y+17,142,43,"已交 "+submitted+" / "+n,16,sub);
    for(int i=0;i<n;i++){
     int id=p.Seats[i],cx=640+(2*i-n+1)*73;
     Portrait(id,cx,y+90);
@@ -173,16 +193,19 @@ namespace FateInHand.Play {
     g.Label(320,y+299,640,34,"所有人提交后同时揭晓",18,sub);return;
    }
    int k=0;
-   foreach(Hand h in new[]{Hand.Scissors,Hand.Rock,Hand.Paper}){
+   foreach(Hand h in drawKeys){
     int x=374+k++*184;
     bool selected=h==hand;
-    Frame(x,y+184,164,191,selected?0xFFCD65:0x47607B,selected?0x203653:baseCard,selected?3:1);
+    bool hot=Choosing&&!gear&&Over(x,y+184,164,191);
+    Frame(x,y+184,164,191,selected?gold:hot?brass:0x504B46,selected?0x273344:hot?0x182333:0x131B29,selected?3:1);
+    if(selected)Gem(x+82,y+184,aqua);
     Gesture(h,x+19,y+193,126,139);
+    g.Label(x+5,y+187,27,25,"QWE"[k-1].ToString(),16,selected?gold:sub);
     g.Label(x,y+334,164,34,handNames[(int)h],22,selected?gold:white);
-    if(Choosing)hits.Add(Tuple.Create(x,y+184,164,191,(Action)(()=>hand=h)));
+    if(Choosing)hits.Add(Tuple.Create(x,y+184,164,191,(Action)(()=>{if(p==draw&&Choosing&&!peek&&!gear)hand=h;})));
    }
-   if(Choosing&&hand!=0)Button(528,y+401,224,52,"确认出拳",()=>game.Submit(p.Window,hand,now-start),true,22);
-   else g.Label(330,y+397,620,56,online?.Waiting==true?online.WaitText:online?.Expired==true?"等待裁判同步…":game.Ask?"请选择手势":"已锁定，等待其他玩家",21,sub);
+   if(Choosing&&hand!=0)Button(528,y+401,224,52,"确认出拳  ·  Enter",()=>SubmitChoice(p),true,19);
+   else g.Label(330,y+397,620,56,online?.Waiting==true?online.WaitText:online?.Expired==true?"等待裁判同步…":game.Ask?"点击手势或按 Q / W / E 选择":"已锁定"+handNames[(int)hand]+"，等待其他玩家",21,sub);
    g.Label(320,y+458,640,24,game.Ask?"确认前可改选，超时未提交视为弃权":"全员提交后同时揭晓",15,sub);
   }
   void Results(DrawSnapshot p,int t,int y){
@@ -195,7 +218,7 @@ namespace FateInHand.Play {
     string badge=p.Badges[id];
     bool best=badge=="晋级"||badge=="胜"||badge=="先手";
     int w=Math.Max(3,(int)(148*Math.Abs(scale)));
-    Frame(cx-w/2,y+106,w,236,Revealed&&best?gold:0x47607B,baseCard,2);
+    Frame(cx-w/2,y+106,w,236,Revealed&&best?gold:bronze,Revealed&&best?0x292621:0x131B29,2);
     if(scale>0){
      if(w>42)g.Label(cx-w/2,y+174,w,88,"◆",31,gold);
     }else if(w>10)Gesture(p.Hands[id],cx-w*37/100,y+149,w*74/100,122);
@@ -211,9 +234,10 @@ namespace FateInHand.Play {
     g.Label(318,y+408,644,45,"阵亡观战  ·  自动继续",19,sub);
     return;
    }
-   Button(529,y+403,222,50,"点击确认",CloseResult,true,22);
+   Button(529,y+403,222,50,"确认结果  ·  Enter",CloseResult,true,19);
    g.Label(340,y+459,600,25,Math.Max(1,(ReadMs+FlipMs-t+999)/1000)+" 秒后自动继续",15,sub);
   }
  }
 }
+
 

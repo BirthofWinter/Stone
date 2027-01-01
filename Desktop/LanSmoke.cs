@@ -91,7 +91,7 @@ class LanSmoke:Ink {
      return 0;
     }
     if(t.Playing||t.Ending)continue;
-    if(t.Showing){if(t.CanConfirm&&i%(seat*2)==0)t.Click(640,535);continue;}
+    if(t.Showing){if(t.CanConfirm&&i%(seat*2)==0){if(seat%2==0)t.Shortcut('\r');else t.Click(640,535);}continue;}
     if(t.Choosing){
      if(d.Round==1&&d.Stage==DuelPhase.Draw&&d.DrawState.Stage==Phase.Qualify&&seat==(red?1:4))continue;
      bool win=d.Stage==DuelPhase.Judge?seat==d.Skill.Source:
@@ -163,7 +163,7 @@ class LanSmoke:Ink {
      return 0;
     }
     if(t.Playing||t.Ending)continue;
-    if(t.Showing){if(t.CanConfirm&&(host||i%18==0)){reveals++;t.Click(640,535);}continue;}
+    if(t.Showing){if(t.CanConfirm&&(host||i%18==0)){reveals++;if(host)t.Shortcut('\r');else t.Click(640,535);}continue;}
     if(t.Choosing){
      if(g.d.Round==1&&host)continue;
      bool win=host==(g.d.Round!=1)&&!args.Contains("red")||!host&&args.Contains("red");

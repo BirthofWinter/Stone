@@ -8,6 +8,27 @@ public struct Pt {
  public Pt(float a,float b,float c){x=a;y=b;z=c;}
 }
 public class Sculpture {
+ public Sky.Motion clip;
+ public bool gelReborn;
+ public Sculpture marker;
+ public float phase,idleOffset,clipWeight=1;
+ public Pt throwTarget;
+ // Imported characters are already tilted towards the board camera. Rotate about their
+ // actual up axis at the feet, including the mirrored facing of the second team.
+ public float yaw,bindYaw,tilt,pivotZ;
+ public Pt Rotate(Pt v,bool inverse=false){
+  if(yaw==0)return v;
+  float c=(float)Math.Cos(yaw),s=(float)Math.Sin(inverse?-yaw:yaw);
+  float h=(float)Math.Cos(tilt),t=(float)Math.Sin(tilt);
+  float up=h*v.y-t*v.z,depth=t*v.y+h*v.z;
+  float d=depth*c-v.x*s;
+  return new Pt(v.x*c+depth*s,up*h+d*t,d*h-up*t);
+ }
+ public Pt TurnPoint(Pt v,bool inverse=false){
+  if(yaw==0)return v;
+  var q=Rotate(new Pt(v.x,v.y-7,v.z-pivotZ),inverse);
+  return new Pt(q.x,q.y+7,q.z+pivotZ);
+ }
  public float sx=1,sy=1,sz=1;
  public readonly Dictionary<int,List<Pt>> faces=new Dictionary<int,List<Pt>>();
  public float x,y,z;
@@ -31,70 +52,244 @@ public partial class Sky {
  public int revision;
  const int gold=0xE8BE71,stone=0x566581,navy=0x243451,white=0xF8EBD5;
  Sculpture New(float x,float y,float z){var s=new Sculpture{x=x,y=y,z=z};parts.Add(s);return s;}
- public static Pt Island(int i,int count)=>new Pt((i%2==0?-1:1)*217,0,count==2?32:i<2?-155:174);
+ public static float Radius(int n)=>n==2?186:151;
+ public static float Depth(int n)=>n==2?.88f:.755f;
+ public static Pt Island(int i,int count){
+  if(count==2)return V(i==0?-233:233,0,10);
+  return i==0?V(0,0,-196):i==3?V(0,0,198):V(i==1?311:-311,0,-12);
+ }
+ const int ivory=0xF3CDB3,shadeStone=0xBB8E88,trim=0xDB8F31,sun=0xFFE094;
+ static void Panel(Sculpture a,int c,Pt p,Pt q,Pt r,Pt s){
+  Face(a,c,p,q,r);Face(a,c,p,r,s);
+ }
+ static void Rod(Sculpture a,int color,Pt x,Pt y,float width,int count=6){
+  Pt axis=UnitVec(Add(y,Mul(x,-1)));
+  Pt u=UnitVec(Cross(axis,Math.Abs(axis.y)>.8f?V(1,0,0):V(0,1,0))),v=Cross(axis,u);
+  Pt At(int i){double t=i*Math.PI*2/count;return Add(Mul(u,width*(float)Math.Cos(t)),Mul(v,width*(float)Math.Sin(t)));}
+  for(int i=0;i<count;i++){var b=At(i);var c=At(i+1);Panel(a,color,Add(x,b),Add(x,c),Add(y,c),Add(y,b));}
+ }
+ // One transparent plane per seat, independent of vertical animation.
+ void AttachMarker(Sculpture a,int team,float r){
+  a.marker=New(a.x,4.6f,a.z);
+  Tile(a.marker,team==1?5:6).Quad(V(-r,0,r),V(r,0,r),V(r,0,-r),V(-r,0,-r),0,0,1,1);
+ }
+ public void SyncMarkers(){
+  foreach(var p in pawns){
+   if(p==null||p.marker==null)continue;
+   var m=p.marker;
+   m.x=p.x;m.z=p.z;m.sx=m.sz=Math.Min(1,Math.Abs(p.sx));
+  }
+ }
+ static void LightPatch(Sculpture a,float x,float y,float z,float size,int tile){
+  Pt At(float u,float v)=>V(x+size*u,y+size*.8f*v,z-size*.6f*v);
+  Tile(a,tile).Quad(At(-1,-1),At(1,-1),At(1,1),At(-1,1),0,0,1,1);
+ }
+ static void Shade(Sculpture a,float x,float z,float w,float depth){
+  Tile(a,2).Quad(V(x-w,4.18f,z+depth),V(x+w,4.18f,z+depth),V(x+w,4.18f,z-depth),V(x-w,4.18f,z-depth),0,0,1,1);
+ }
+ static void Jewel(Sculpture a,float x,float z,float y,float size,float lean){
+  int[] tones={0x49E7FF,0x107BF9,0x2635B7,0x4762EB,0x31A6FF,0xB1F8FF};
+  Pt Edge(int j)=>V(x+size*(float)Math.Sin(j*Math.PI/3)+lean*.48f,y+size*1.86f,z+size*(float)Math.Cos(j*Math.PI/3));
+  for(int j=0;j<6;j++){
+   var l=Edge(j);var r=Edge(j+1);
+   var top=V(x+lean,y+size*3.5f,z);
+   var basePoint=V(x,y,z);
+   var facet=Add(Mul(Add(l,r),.32f),Mul(top,.36f));
+   facet.x+=(facet.x-x-lean*.67f)*.18f;facet.z+=(facet.z-z)*.18f;
+   Face(a,tones[j],l,r,facet);
+   Face(a,j%2==0?0xADFFFF:0x317CF5,l,facet,top);
+   Face(a,j%2==0?0x57CFFF:0x302688,facet,r,top);
+   var inner=Add(Mul(l,.58f),Mul(basePoint,.42f));
+   Face(a,tones[(j+2)%6],r,l,inner);
+   Face(a,j%2==0?0x1E216F:0x2448B7,r,inner,basePoint);
+   Rod(a,0x9EEDFF,l,V(x+lean,y+size*3.5f,z),size*.034f,4);
+  }
+  float cy=y+size*1.25f;
+  Pt Corner(float u,float v)=>V(x+u*size,cy+v*size*.8f,z+size*(1-.6f*v));
+  Tile(a,3).Quad(Corner(-2,-2),Corner(2,-2),Corner(2,2),Corner(-2,2),0,0,1,1);
+ }
+ static void Flowers(Sculpture a,float x,float z,int seed){
+  var rand=new Random(seed+190);
+  Shade(a,x,z,19,10);
+  for(int j=0;j<19;j++){
+   float px=x+rand.Next(-14,15),pz=z+rand.Next(-7,8);
+   float h=rand.Next(6,15);
+   a.Ring(new[]{0x436839,0x729848,0x384F36,0x91AC49}[j%4],px,4,pz,4,0,h-3,5,.77f,rand.Next(-7,8),rand.Next(-5,6));
+   if(j%3!=0)continue;
+   for(int k=0;k<5;k++){
+    double t=k*Math.PI*.4;
+    a.Ring(j%2==0?0xFFF6E2:0xD488EB,px+2*(float)Math.Sin(t),h,pz+2*(float)Math.Cos(t),1.6f,1,1.6f,5);
+   }
+   a.Ring(0xFFC645,px,h+.6f,pz,1.6f,1.1f,2,6);
+  }
+ }
+ static void Rail(Sculpture a,float x,float z,float sign){
+  Pt R(float t,float y)=>V(x+sign*t,y,z+.25f*t);
+  for(int j=0;j<5;j++){
+   float w=j*8;var v=R(w,0);
+   a.Ring(ivory,v.x,5,v.z,3,1.6f,8,8);
+   a.Ring(0xE6B69C,v.x,13,v.z,1.6f,3,7,8);
+  }
+  Rod(a,ivory,R(-3,20),R(37,20),3.2f);
+  Rod(a,sun,R(-3,23),R(37,23),.85f);
+  var end=R(37,0);
+  a.Ring(ivory,end.x,4,end.z,7,6,19,4);
+  a.Ring(trim,end.x,23,end.z,7,6,3,4);
+  a.Ring(0x8A4B21,end.x,26,end.z,3,6,4,5);
+  a.Ring(0xFFE8A3,end.x,30,end.z,4,5,9,5);
+  a.Ring(trim,end.x,39,end.z,7,0,6,5);
+  Rod(a,0x744026,V(end.x-4,29,end.z+3),V(end.x-5,39,end.z+3),.6f,4);
+  Rod(a,0x744026,V(end.x+4,29,end.z+3),V(end.x+5,39,end.z+3),.6f,4);
+  LightPatch(a,end.x,39,end.z+7,15,4);
+ }
+ static void Orbit(Sculpture a,Pt center,float radius,float tilt,float lean,float width){
+  Pt Point(int j){
+   double t=j*Math.PI/24;float x=radius*(float)Math.Cos(t),y=radius*(float)Math.Sin(t);
+   return Add(center,V(x*(float)Math.Cos(lean)-y*tilt*(float)Math.Sin(lean),x*(float)Math.Sin(lean)+y*tilt*(float)Math.Cos(lean),y*(float)Math.Sqrt(1-tilt*tilt)));
+  }
+  for(int j=0;j<48;j++)Rod(a,j%24<12?0xC37525:0xFBC457,Point(j),Point(j+1),width,5);
+ }
  void Land(int i,int n){
-  var pos=Island(i,n);var a=New(pos.x,0,pos.z);int r=n==2?173:131;
-  a.Ring(0x29324C,0,-96,0,32,r-8,72,12);
-  a.Ring(navy,0,-26,0,r-6,r,20);
-  a.Ring(gold,0,-9,0,r+1,r+1,3);
-  a.Ring(stone,0,-6,0,r,r-3,6);
-  a.Ring(0x90B6C2,0,0,0,r-19,r-19,1);
-  a.Ring(0x415875,0,1,0,r-22,r-22,1);
-  a.Ring(0x637A90,0,2,0,r-43,r-43,1);
-  a.Ring(0x536987,0,3,0,r-46,r-46,1);
-  for(int j=0;j<12;j++){
-   double angle=j*Math.PI/6;
-   float dx=(float)Math.Sin(angle),dz=(float)Math.Cos(angle);
-   a.Ring(0x39485F,dx*(r-8),-17,dz*(r-8),11,10,17,6);
-   a.Ring(0x9C9C9A,dx*(r-8),0,dz*(r-8),9,8,2,6);
+  var pos=Island(i,n);var a=New(pos.x,0,pos.z);float r=Radius(n);a.sz=Depth(n);
+  var deck=Tile(a,0);
+  Pt P(double theta,float radius,float y)=>V(radius*(float)Math.Sin(theta),y,radius*(float)Math.Cos(theta));
+  void Stamp(Pt p){deck.Put(p,(i%2==0?.25f:.75f)+p.x*.247f/(r-3),(i<2?.24f:.736f)+p.z*.239f/(r-3));}
+  var weather=new Random(591+i);
+  for(int j=0;j<80;j++){
+   double t=j*Math.PI/40,u=(j+1)*Math.PI/40;
+   Stamp(V(0,4,0));Stamp(P(t,r-3,4));Stamp(P(u,r-3,4));
+   Panel(a,j%2==0?0xE9B257:0xFFE29F,P(t,r-3,4),P(t,r,2),P(u,r,2),P(u,r-3,4));
+   for(int row=0;row<2;row++){
+    double l=t+row*.039+.001,h=u+row*.039-.001;
+    float y=2-row*10;
+    // Recessed mortar, variable stone relief and bevels catching the sunset.
+    int light=(int)(2.35+1.8*Math.Sin(t+.6)+weather.NextDouble()*1.8)-row;
+    int c=new[]{0x806888,0x957B96,0xAD8A99,0xC69D9C,0xD0ABA2,0xE6BDA6}[Math.Max(0,Math.Min(light,5))];
+    float lip=r+.3f+(float)weather.NextDouble()*1.15f;
+    double cut=(.6+weather.NextDouble()*1.3)/r;
+    Pt tl=P(l+cut,lip,y-1),tr=P(h-.005,lip,y-.8f);
+    Pt bl=P(l+.005,lip,y-8.7f),br=P(h-cut,lip,y-8.4f);
+    Panel(a,c,tl,bl,br,tr);
+    Panel(a,0xFFDAAF,P(l,r-.4f,y),tl,tr,P(h,r-.4f,y));
+    Panel(a,0x805C73,bl,P(l,r-.4f,y-9.8f),P(h,r-.4f,y-9.8f),br);
+    Panel(a,0x856D84,P(l,r-.4f,y),P(l,r-.4f,y-9.8f),bl,tl);
+    Panel(a,c,tr,br,P(h,r-.4f,y-9.8f),P(h,r-.4f,y));
+   }
+   float mid=r*.92f;
+   int tone=new[]{0x736887,0x8C7F99,0x60567A,0xA28B98}[(j*37+i)%4];
+   Panel(a,tone,P(t,r-2,-19),P(t,mid,-45),P(u,mid,-45),P(u,r-2,-19));
+   Panel(a,0x5F5778,P(t,mid,-45),P(t,r*.68f,-62),P(u,r*.68f,-62),P(u,mid,-45));
+   Face(a,0x47466B,P(t,r*.68f,-62),V(0,-92,0),P(u,r*.68f,-62));
   }
-  for(int j=0;j<8;j++){
-   double t=j*Math.PI/4;
-   float x=(float)Math.Cos(t)*(r-31),z=(float)Math.Sin(t)*(r-31);
-   a.Ring(gold,x,2,z,6,5,2,4);
-  }
-  for(int j=0;j<3;j++){
-   float x=(i%2==0?-1:1)*(r-31+j*8),z=-61+j*22;
-   int h=(j==1?57:27)+(i+j)%3*6;
-   a.Ring(0x233653,x,2,z,14,12,h,6);
-   a.Ring(gold,x,h,z,13,12,5,6);
-   a.Ring(0x73DCDB,x,h+6,z,9,0,19,5);
-  }
-  for(int j=0;j<12;j++){
-   float x=(i%2==0?-1:1)*(r-32+(j%3)*8);
-   float z=8+(j/3)*13;
-   int h=8+(i*31+j*7)%16;
-   a.Ring(j%3==1?0x6C9992:0x2B6C69,x,2,z,7,0,h,5,1,(j%4-2)*5,4);
-  }
-  for(int j=0;j<6;j++)a.Ring(0x354365,(j-3)*31,-63-(j*17+i*5)%31,50,0,28,60,5);
- }
- void Bridge(float x,float z,bool vertical){
-  var s=New(x,-8,z);
-  int half=vertical?1:(z==32?1:3);
-  for(int i=-half;i<=half;i++){
-   float x0=vertical?0:i*26,z0=vertical?i*21:0;
-   s.Ring(i%2==0?0x8494A8:stone,x0,0,z0,vertical?31:19,vertical?31:19,7,4,vertical?.46f:1.75f);
-   foreach(int sign in new[]{-1,1}){
-    float a=x0+(vertical?sign*21:0),b=z0+(vertical?0:sign*22);
-    s.Ring(navy,a,-7,b,5,5,19,6);
-    s.Ring(0xDEBF89,a,12,b,5,4,3,6);
+  a.Ring(0x53435C,0,-18,0,r-.7f,r-.7f,19,80);
+  a.Ring(trim,0,-22,0,r-1,r+.3f,4,80);
+  a.Ring(0x79516B,0,-26,0,r-7,r-1,4,80);
+  for(int sign=-1;sign<=1;sign+=2){
+   for(int j=0;j<10;j++){
+    Pt Trim(float f)=>V(sign*r*.48f*f,-59+37*(float)Math.Sqrt(f),r*(1.01f-.117f*f*f));
+    Pt Inner(float f)=>V(sign*r*.48f*f,-21,r*(1-.117f*f*f));
+    float start=j*.1f,end=(j+1)*.1f;
+    Panel(a,j%2==0?0x635377:0x72638A,Trim(start),Trim(end),Inner(end),Inner(start));
+    Rod(a,trim,Trim(j*.1f),Trim((j+1)*.1f),1.9f);
    }
   }
- }
- Sculpture Figure(Hero hero,Form form,int team,int seat,bool revived){
-  var a=New(0,5,0);int tint=team==1?0x51CAFF:0xFA687B;
-  a.Ring(tint,0,0,0,34,34,4,24);a.Ring(navy,0,4,0,30,29,3);
-  if(hero==Hero.Ignis){
-   float k=form==Form.Weak?.63f:form==Form.Complete?1.15f:1;
-   a.Ring(0xA33136,0,6,0,26,18,42*k,9);
-   a.Ring(0xEB7040,0,6+40*k,0,24,18,24*k,8);
-   a.Ring(0xF09957,0,6+41*k,18,15,14,10,7);
-   foreach(int side in new[]{-1,1}){
-    a.Ring(white,side*13,6+58*k,0,6,0,18*k,5,1,side*8,-5);
-    a.Ring(0xF2D264,side*10,6+52*k,17,4,3,5,6);
-    a.Ring(0xB33148,side*13,18,-6,14,0,(form==Form.Complete?65:38)*k,4,1,side*35*k,-12);
+  Jewel(a,0,r+1,-55,5.4f,0);
+  if(i==0){
+   float z=-r+13;
+   Shade(a,2,z+6,28,16);
+   a.Ring(0x995626,0,4,z,17,13,5,16);
+   a.Ring(trim,0,9,z,7,3,11,12);
+   Shade(a,-10,z+16,30,14);
+   var center=V(0,39,z);
+   Orbit(a,center,23,1,0,1.6f);Orbit(a,center,23,.27f,1.15f,1.4f);Orbit(a,center,29,.16f,.48f,1.5f);
+   Rod(a,trim,V(-21,20,z),V(21,58,z),1);
+   Jewel(a,0,z,31,4.8f,0);
+   Rail(a,33,z+6,1);Rail(a,-33,z+6,-1);
+  }else if(i==1){
+   Shade(a,60,-r+53,48,28);
+   Shade(a,40,-r+65,30,14);
+   LightPatch(a,64,32,-r+60,40,3);
+   for(int j=0;j<6;j++)a.Ring(0x81778B,55+j*8,4,-r+42+(j%2)*8,11,5,9+j%3*3,6);
+   Jewel(a,65,-r+36,6,19,9);Jewel(a,42,-r+38,5,11,-8);Jewel(a,88,-r+48,5,13,15);
+  }else if(i==2){
+   for(int s=-1;s<=1;s+=2)Flowers(a,-r+15,s*26,47+s);
+  }else{
+   for(int s=-1;s<=1;s+=2){
+    a.Ring(shadeStone,57*s,4,-r+24,12,11,6,4);
+    a.Ring(ivory,57*s,10,-r+24,7,6,26,10);
+    a.Ring(sun,57*s,36,-r+24,9,10,4,4);
    }
-   if(form==Form.Weak){a.Ring(white,0,6,0,18,30,19,9);a.Ring(white,0,45,0,22,12,12,9);}
+   Orbit(a,V(0,31,-r+12),20,1,0,1.8f);
+   for(int j=0;j<4;j++)Jewel(a,20*(float)Math.Sin(j*Math.PI/2),-r+12,27+20*(float)Math.Cos(j*Math.PI/2),2.6f,0);
+   LightPatch(a,0,31,-r+15,26,4);
+  }
+  double[] beds=i==0?new[]{-2.12,2.12}:i==1?new[]{-2.4,1.04}:i==2?new[]{-2.42,-.6}:new[]{-.76,.76,2.52,-2.52};
+  int b=0;
+  foreach(double angle in beds){var q=P(angle,r-10,4);Flowers(a,q.x,q.z,71*i+b++);}
+  if(n==2){var q=P(i==0?-.7:.68,r-8,4);Flowers(a,q.x,q.z,151+i);}
+ }
+ void Bridge(int from,int to,int n){
+  Pt start=Island(from,n),end=Island(to,n);
+  var dir=UnitVec(Add(end,Mul(start,-1)));var side=V(-dir.z,0,dir.x);
+  float length=(float)Math.Sqrt(Math.Pow(start.x-end.x,2)+Math.Pow(start.z-end.z,2));
+  float inset=Radius(n)/(float)Math.Sqrt(dir.x*dir.x+dir.z*dir.z/(Depth(n)*Depth(n)))-4;
+  float half=length*.5f-inset,w=n==2?27:23;
+  var s=New((start.x+end.x)/2,0,(start.z+end.z)/2);
+  Pt B(float u,float v,float y)=>Add(Add(Mul(dir,u),Mul(side,v)),V(0,y,0));
+  for(int j=0;j<12;j++){
+   float l=half*(j/6f-1),h=l+half/6;
+   float wear=Math.Abs(j-5.5f);
+   Panel(s,wear>4?0xB59497:wear>3?0xD7AEA0:j%2==0?0xEFC8AC:0xE8BFA9,B(l,-w,4.5f),B(l,w,4.5f),B(h,w,4.5f),B(h,-w,4.5f));
+   float Rise(float x)=>-5-19*(1-(float)Math.Sqrt(Math.Max(0,1-x*x/(half*half))));
+   for(int sign=-1;sign<=1;sign+=2){
+    float z=sign*w;
+    Panel(s,shadeStone,B(l,z,5),B(h,z,5),B(h,z,Rise(h)),B(l,z,Rise(l)));
+    Rod(s,trim,B(l,z,5),B(h,z,5),2.4f);Rod(s,trim,B(l,z,Rise(l)),B(h,z,Rise(h)),1.6f);
+   }
+  }
+  for(int k=-1;k<=1;k+=2){
+   for(int sign=-1;sign<=1;sign+=2){
+    var p=B(k*(half-3),sign*w,0);
+    s.Ring(ivory,p.x,-13,p.z,10,10,23,4);s.Ring(trim,p.x,10,p.z,10,8,3,4);
+   }
+   var t=B(18*k,0,6);
+   Rod(s,0xFFF3BE,B(-half,k*(w-4),5.7f),B(half,k*(w-4),5.7f),1);
+   for(int sideSign=-1;sideSign<=1;sideSign+=2){
+    var post=B(k*(half-3),sideSign*w,0);
+    s.Ring(ivory,post.x,13,post.z,7,7,1.1f,4);
+    s.Ring(sun,post.x,14.1f,post.z,5,4,1,4);
+   }
+   Face(s,0x41BDE2,t,B(0,0,8),B(0,9,6));Face(s,0x2068C2,t,B(0,0,8),B(0,-9,6));
+   Rod(s,trim,t,B(0,9,6),1.4f);Rod(s,trim,t,B(0,-9,6),1.4f);
+  }
+ }
+
+ // Only vertex lists are shared. Each seat owns its position and animation scale.
+ static readonly Dictionary<int,Sculpture> dragonCache=new Dictionary<int,Sculpture>();
+ Sculpture Figure(Hero hero,Form form,int team,int seat,bool revived,bool crowded=false,int kits=0,bool casting=false){
+  var a=New(0,-1.5f,0);a.idleOffset=seat*.19f;
+  if((hero==Hero.Mort&&mort!=null)||hero==Hero.Ignis||(hero==Hero.Aurien&&aurien!=null)){
+   int id=(hero==Hero.Mort?60:hero==Hero.Aurien?48:(int)form*12)+(seat==0?team+2:team)+(crowded?6:0);
+   if(!dragonCache.TryGetValue(id,out var model)){
+    var body=new Sculpture();
+    if(hero==Hero.Mort)BuildMort(body,team,seat==0,crowded);
+    else if(hero==Hero.Aurien)BuildAurien(body,team,seat==0,crowded);
+    else if(ignis!=null)BuildIgnis(body,form,team,seat==0,crowded);
+    else{
+     Dragon(body,form);
+     PoseDragon(body,seat==0?(form==Form.Weak?.18f:.52f):team==1?.29f:-.29f,seat==0?1.04f:crowded?.82f:.91f);
+    }
+    foreach(var group in body.faces){
+     if(!a.faces.TryGetValue(group.Key,out var batch))a.faces[group.Key]=group.Value;
+     else batch.AddRange(group.Value);
+    }
+    dragonCache[id]=a;
+   }else{
+    a.faces.Clear();
+    foreach(var group in model.faces)a.faces[group.Key]=group.Value;
+   }
+  }else if(hero==Hero.Mimic&&gel!=null){
+   BuildMimic(a,team,seat==0,crowded,revived,form,kits,casting);
   }else if(hero==Hero.Mimic){
    a.Ring(0x14899D,0,6,0,27,33,18,12);
    a.Ring(revived?white:0x37D2CE,0,24,0,33,19,23,12);
@@ -116,26 +311,54 @@ public partial class Sky {
   return a;
  }
  string signature;
- public void Build(ICombatSession c,Hero[] roster){
-  string key=string.Join("/",c.d.Fighters.Select(f=>$"{f.Hero}:{f.Place}:{f.Form}:{f.Revived}:{f.HP.Empty}"));
+ readonly HashSet<int> prepared=new HashSet<int>();
+ // Build only the possible battle variants for the current player scale and facing.
+ public void WarmForms(ICombatSession session,Action<SmoothGroup> ready){
+  if(session==null||ignis==null)return;
+  foreach(var f in session.d.Fighters){
+   if(f.Hero!=Hero.Ignis||f.HP.Empty)continue;
+   bool crowded=session.d.Fighters.Count(x=>!x.HP.Empty&&x.Place==f.Place)>2;
+   if(!prepared.Add(f.Team+(crowded?4:0)))continue;
+   var staging=new Sky();
+   foreach(var form in new[]{Form.Weak,Form.Normal,Form.Complete}){
+    var actor=staging.Figure(Hero.Ignis,form,f.Team,f.Seat,false,crowded);
+    foreach(var batch in actor.faces.Values)if(batch is SmoothGroup body)ready(body);
+   }
+  }
+ }
+ readonly Dictionary<int,Sculpture[]> landscapes=new Dictionary<int,Sculpture[]>();
+ public void Build(ICombatSession c,Hero[] roster,int caster=0){
+  string key=caster+"|"+string.Join("/",c.d.Fighters.Select(f=>$"{f.Hero}:{f.Place}:{f.Form}:{f.Kits}:{f.Revived}:{f.HP.Empty}"));
   if(key==signature)return;
   signature=key;
-  parts.Clear();pawns.Clear();sparks.Clear();revision++;
+  parts.Clear();pawns.Clear();revision++;
   int n=roster.Length;
-  MakeSparks();
-  for(int i=0;i<n;i++)Land(i,n);
-  Bridge(0,n==2?32:-155,false);
-  if(n==4){Bridge(0,174,false);Bridge(-217,0,true);Bridge(217,0,true);}
+
+  if(landscapes.TryGetValue(n,out var landscape))parts.AddRange(landscape);
+  else{
+   for(int i=0;i<n;i++)Land(i,n);
+   Bridge(0,1,n);
+   if(n==4){Bridge(0,2,n);Bridge(1,3,n);Bridge(2,3,n);}
+   landscapes.Add(n,parts.ToArray());
+  }
   foreach(var f in c.d.Fighters){
    if(f.HP.Empty){pawns.Add(null);continue;}
-   var a=Figure(f.Hero,f.Form,f.Team,f.Seat,f.Revived);
    var others=c.d.Fighters.Where(t=>t.Place==f.Place&&!t.HP.Empty).ToList();
    int k=others.IndexOf(f);
+   var a=Figure(f.Hero,f.Form,f.Team,f.Seat,f.Revived,others.Count>2,f.Kits,caster==f.Seat);
+   foreach(var part in a.faces.Values)if(part is JointBatch bone){
+    a.bindYaw=(float)Math.Atan2(bone.mirror*bone.sn,bone.cs);
+    a.tilt=(float)Math.Atan2(bone.st,bone.ct);
+    a.pivotZ=f.Hero==Hero.Mort?7:bone.depthBase;
+    break;
+   }
    Pt p=Island((int)f.Place,n);
    a.x=p.x+(others.Count==1?0:others.Count==3&&k==2?0:((k%2)*2-1)*(others.Count>2?50:57));
    a.z=p.z+(others.Count<=2?0:(k/2*2-1)*66);
+   AttachMarker(a,f.Team,47);
    pawns.Add(a);
   }
  }
 }
 }
+

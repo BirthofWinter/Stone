@@ -130,6 +130,7 @@ namespace FateInHand.Play {
    else if(ms-connectingAt>10000)ReturnLan("等待房主超时，请重新加入");
   }
   public void TypeAddress(char key){
+   if(gear)return;
    if(screen!=Front.Lan||link!=null||browsing)return;
    if(key=='\b')KeyLan("删除");
    else if(key=='.'||key>='0'&&key<='9')KeyLan(key.ToString());
@@ -231,7 +232,7 @@ namespace FateInHand.Play {
     Button(608,72,153,40,"1v1  单挑",()=>{lanSize=2;joinSeat=2;notice="";},lanSize==2);
     Button(775,72,153,40,"2v2  团队",()=>{lanSize=4;notice="";},lanSize==4);
    }else g.Label(300,64,680,55,lanSize==4?"局 域 网    /    2v2":"局 域 网    /    1v1",28,gold);
-   g.Label(935,73,210,38,"联机版本  V0.8.5",16,sub);
+   g.Label(935,73,210,38,"联机版本  V0.9.3",16,sub);
    Button(132,73,146,38,"返回主界面",()=>{CloseLan();screen=Front.Home;},false,16);
    g.Box(128,129,1024,1,0x655942);
    if(link!=null){PaintRoom();return;}

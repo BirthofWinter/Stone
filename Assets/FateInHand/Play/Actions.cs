@@ -5,7 +5,7 @@ using FateInHand.Core;
 namespace FateInHand.Play {
  public partial class Table {
   int pointerX=-1,pointerY=-1;
-  public void PointAt(int x,int y){pointerX=x;pointerY=y;}
+  public void PointAt(int x,int y){pointerX=x;pointerY=y;TrackSettings();}
   bool Over(int x,int y,int w,int h)=>pointerX>=x&&pointerX<x+w&&pointerY>=y&&pointerY<y+h;
   internal string TurnCaption(){
    var d=game.d;

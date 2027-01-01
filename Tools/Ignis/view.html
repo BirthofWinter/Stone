@@ -1,0 +1,76 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>命运在手 · 伊格尼斯</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#ebdcc2;background:radial-gradient(ellipse at 49% 55%,#492a26,#19151e 58%,#0c0d15);height:100dvh;display:flex;flex-direction:column;font:16px SimSun,serif}header,footer{width:min(96%,940px);margin:auto;padding:16px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #956a4366}small{font:11px Georgia;color:#cfac78;letter-spacing:3px}b{display:block;font-size:25px;letter-spacing:6px;margin-top:5px}button{color:#d9c6b4;border:1px solid transparent;background:transparent;font:inherit;padding:9px 15px;cursor:pointer}button.on,button:hover{color:#ffe1a1;background:#af683428;border-color:#be8855}main{position:relative;flex:1;min-height:0}canvas{width:100%;height:100%;cursor:grab;touch-action:none;position:absolute}footer{border:none;border-top:1px solid #956a4366;display:block;text-align:center}section{display:flex;align-items:center;margin-top:10px;font-size:14px;color:#d1bda9}input{flex:1;accent-color:#ddb072;margin:0 14px}span{font:13px Georgia;min-width:80px}aside{position:absolute;bottom:10px;left:3%;font-size:13px;color:#bc9f88;pointer-events:none} @media(max-width:720px){button{padding:6px;font-size:14px}header{flex-wrap:wrap}small{display:none}}
+</style><header><div><small>FATE IN HAND　 /　 IGNIS</small><b>伊格尼斯</b></div><nav></nav></header>
+<main><canvas></canvas><aside>拖动旋转　滚轮缩放　← → 逐帧</aside></main>
+<footer><div id="poses"></div><section><button id="toggle">暂停</button><button id="speed">× 1</button><input type="range" min="0" max="1000"><span></span><button id="reset">重置视角</button></section></footer>
+<script>
+const data=@DATA@, $=s=>document.querySelector(s),cv=$('canvas'),g=cv.getContext('webgl2',{antialias:true,alpha:true}),pr=g.createProgram()
+function shader(type,src){let s=g.createShader(type);g.shaderSource(s,'#version 300 es\n'+src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));g.attachShader(pr,s)}
+shader(g.VERTEX_SHADER,`precision highp float;
+in vec3 pos,norm,base,glow,bone;uniform vec4 rows[48],cam;uniform vec3 size;uniform vec2 fx;out vec3 col;
+vec3 skin(vec4 p,int i){return vec3(dot(p,rows[i]),dot(p,rows[i+1]),dot(p,rows[i+2]));}
+vec3 applyPose(vec4 p){return mix(skin(p,int(bone.x)*3),skin(p,int(bone.y)*3),bone.z/255.);}
+vec3 turn(vec3 v){float d=v.z*cam.x-v.x*cam.y;return vec3(v.x*cam.x+v.z*cam.y,v.y*cam.z-d*cam.w,d*cam.z+v.y*cam.w);}
+void main(){
+if(fx.y>0.){
+ float id=float(gl_VertexID),s=fx.x,u=mod(id,48.)/47.,layer=floor(id/48.);
+ float age=s-.31-.22*u,amp=smoothstep(0.,.033,age)*(1.-smoothstep(.275,.36,age));
+ float a=u*12.-s*29.+layer*2.4+sin(id*2.4)*.43;
+ vec4 lip=vec4(.16,2.55,2.22,1.);vec3 mouth=mix(skin(lip,9),skin(lip,12),.55);
+ float r=(.16+.27*u)*amp*(1.+.13*sin(a*1.7));
+ vec3 p=mouth+vec3(.18,-.65,3.)*u;
+ p.y+=.15*u*(1.-u)*sin(a);
+ col=vec3(1.,.73,.21);
+ if(layer>0.&&layer<3.){p+=vec3(cos(a),sin(a),cos(a*.8))*r*.65;r*=.94;col=vec3(1.,.19,.025);}
+ if(layer==3.){r*=.6;col=vec3(1.,.95,.66);}
+ if(layer==4.){
+  float charge=smoothstep(.04,.29,s)*(1.-smoothstep(.29,.36,s));
+  p=mouth+vec3(cos(id+s*12.),sin(id+s*12.),cos(id*.7))*(1.-charge)*.7;
+  r=charge*(u<.1?.29:.045);col=vec3(1.,.43,.07);
+ }
+ vec3 b=turn(p-vec3(0.,size.y,0.));
+ gl_Position=vec4(b.x*size.x,b.y*size.z,-b.z*.1,1.);
+ gl_PointSize=r*size.z*fx.y;
+ if(r<.001)gl_Position.x=5.;
+ return;
+}
+vec3 v=turn(applyPose(vec4(pos,1.))-vec3(0.,size.y,0.));
+gl_Position=vec4(v.x*size.x,v.y*size.z,-v.z*.1,1.);
+vec3 n=normalize(turn(applyPose(vec4(norm,0.))));
+float key=max(dot(n,normalize(vec3(-.45,.72,.67))),0.);
+float rim=max(dot(n,normalize(vec3(.83,.2,-.6))),0.);
+col=glow+base*(vec3(.54,.52,.62)+key*.82+rim*.59)+vec3(.17,.12,.08)*pow(max(dot(n,normalize(vec3(-.45,.72,1.67))),0.),26.);}` )
+shader(g.FRAGMENT_SHADER,'precision highp float;in vec3 col;out vec4 color;uniform vec2 fx;void main(){if(fx.y>0.){float d=length(gl_PointCoord-.5);color=vec4(col,.47*(1.-smoothstep(.08,.50,d)));}else color=vec4(col,1.);}')
+g.linkProgram(pr);g.useProgram(pr);g.enable(g.DEPTH_TEST)
+for(let t of [g.ARRAY_BUFFER,g.ELEMENT_ARRAY_BUFFER])g.bindBuffer(t,g.createBuffer())
+for(let [a,o] of Object.entries({pos:0,norm:12,base:24,glow:27,bone:30})){let i=g.getAttribLocation(pr,a);g.enableVertexAttribArray(i);g.vertexAttribPointer(i,3,o<24?g.FLOAT:g.UNSIGNED_BYTE,o==24||o==27,36,o)}
+const bytes=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0)),u=s=>g.getUniformLocation(pr,s),cam=u('cam'),rows=u('rows'),size=u('size'),fx=u('fx'),mat=new Float32Array(192)
+let k,c,keys,count,t=0,playing=true,rate=1,yaw=.62,tilt=.14,zoom=1,last=0
+function tabs(sel,labels,fn){return labels.map((s,i)=>{let b=document.createElement('button');b.textContent=s;b.onclick=()=>fn(i);$(sel).append(b);return b})}
+const forms=tabs('nav',['初始形态','弱化形态','普通形态','完全形态'],form),acts=tabs('#poses',['待机','移动','普攻','受击','变身','阵亡'],action)
+function play(p){playing=p;$('#toggle').textContent=p?'暂停':'播放'}
+function action(i){c=i;t=0;acts.forEach((b,j)=>b.classList.toggle('on',i===j));play(true)}
+function form(i){k=i;forms.forEach((b,j)=>b.classList.toggle('on',i===j));let [v,idx,tracks]=data[i];g.bufferData(g.ARRAY_BUFFER,bytes(v),g.STATIC_DRAW);idx=bytes(idx);count=idx.length/4;g.bufferData(g.ELEMENT_ARRAY_BUFFER,idx,g.STATIC_DRAW);keys=tracks.map(x=>new Float32Array(bytes(x).buffer));acts[2].textContent=k===3?'龙息':k===1?'撞击':'扑击';action(c||0)}
+let args=location.hash.slice(1).split(',').map(Number);form(location.hash?args[0]:3);if(args.length>1)action(args[1]);if(args.length>2){t=args[2];play(false)}
+$('#toggle').onclick=()=>{if(t>=1)t=0;play(!playing)};$('#speed').onclick=e=>{rate=rate===.25?1:rate/2;e.target.textContent='× '+rate}
+$('input').oninput=e=>{play(false);t=e.target.value/1000}
+$('#reset').onclick=()=>{yaw=.62;tilt=.14;zoom=1}
+cv.onpointerdown=e=>cv.setPointerCapture(e.pointerId);cv.onpointermove=e=>{if(cv.hasPointerCapture(e.pointerId)){yaw+=e.movementX*.01;tilt=Math.max(-1,Math.min(1,tilt+e.movementY*.01))}}
+cv.onwheel=e=>zoom=Math.min(3,Math.max(.6,zoom*Math.exp(-.001*e.deltaY)))
+onkeydown=e=>{if(e.key===' '){e.preventDefault();play(!playing)}if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();play(false);let n=keys[c].length/192-1;t=Math.max(0,Math.min(1,(Math.round(t*n)+(e.key==='ArrowLeft'?-1:1))/n))}}
+function draw(now){
+let w=Math.round(cv.clientWidth*devicePixelRatio),h=Math.round(cv.clientHeight*devicePixelRatio)
+if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;g.viewport(0,0,w,h)}
+let clip=keys[c],n=clip.length/192-1,dur=[4,.62,k===3?1.17:.84,.42,1.32,1.6][c]
+if(playing&&last){t+=Math.min(.08,(now-last)/1000)*rate/dur;if(t>=1){if(c===5){t=1;play(false)}else t%=1}}last=now
+let f=t*n,a=Math.min(n-1,Math.floor(f)),p=f-a
+for(let j=0;j<192;j++){let q=a*192+j;mat[j]=clip[q]*(1-p)+clip[q+192]*p}
+g.uniform4fv(rows,mat);g.uniform4f(cam,Math.cos(yaw),Math.sin(yaw),Math.cos(tilt),Math.sin(tilt))
+let z=zoom/[2.17,1.74,2.41,3.04][k]*Math.min(1,w/h)
+g.uniform3f(size,z*h/w,[1.7,1.37,1.88,2.32][k],z)
+g.uniform2f(fx,0,0);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);g.drawElements(g.TRIANGLES,count,g.UNSIGNED_INT,0)
+if(k===3&&c===2){g.enable(g.BLEND);g.blendFunc(g.SRC_ALPHA,g.ONE_MINUS_SRC_ALPHA);g.depthMask(false);g.uniform2f(fx,t,h);g.drawArrays(g.POINTS,0,240);g.depthMask(true);g.disable(g.BLEND)}
+$('input').value=t*1000;$('span').textContent=(1+Math.round(f))+' / '+(1+n)
+requestAnimationFrame(draw)}
+requestAnimationFrame(draw)</script></html>

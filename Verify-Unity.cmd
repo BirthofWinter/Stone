@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set "OUT=%CD%\..\outputs\V0.8.5"
+set "OUT=%CD%\..\outputs\V0.9.3"
 if not exist "%OUT%" mkdir "%OUT%"
 set "RUN=%RANDOM%-%RANDOM%"
 set "CHECK=%OUT%\Check-%RUN%.txt"
@@ -11,7 +11,7 @@ set "PLAYER=%OUT%\UnityBuild\FateInHand.exe"
 set "UNITY=%FIH_UNITY_EDITOR%"
 if not defined UNITY set "UNITY=E:\2022.3.52f1c1\Editor\Unity.exe"
 if not exist "%UNITY%" set "UNITY=%ProgramFiles%\Unity\Hub\Editor\2022.3.52f1c1\Editor\Unity.exe"
-echo Fate in Hand 0.8.5    %date% %time% > "%CHECK%"
+echo Fate in Hand 0.9.3    %date% %time% > "%CHECK%"
 echo Editor: %UNITY% >> "%CHECK%"
 echo Project: %CD% >> "%CHECK%"
 echo Build log: %BUILDLOG% >> "%CHECK%"

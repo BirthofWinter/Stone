@@ -5,7 +5,7 @@ namespace FateInHand.Play {
  public partial class Table {
   public event Action<string> PlaySound;
   public bool battleAudio=true,timerAudio=true;
-  public static readonly string[] Sounds={"Reveal","Tick","Last","Critical","Arcane","Heal","Veil","Venom","Fire","Strike","Fall","Fizzle","Chime"};
+  public static readonly string[] Sounds={"Reveal","Tick","Last","Critical","Arcane","Heal","Veil","Venom","Fire","Strike","Fall","Fizzle","Chime","Growl","Roar"};
   // Only a decisive match interrupts the main loop. Use team outcome even for spectators.
   public const string ThemeKey="Theme";
   public string MusicTrack=>!Ending||game==null||game.d.WinningTeam==0?ThemeKey:
@@ -25,6 +25,7 @@ namespace FateInHand.Play {
    else try{PollLan(ms);StepFrame(ms);}
    catch(TimeoutException){ReturnLan("等待同步超时，对局已终止，请重新匹配");}
    catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex);ReturnLan("同步失败，对局已终止，请重新连接");}
+   sky.SyncMarkers();WorldMagic();
    Observe();
    if(game==null||Playing||Ending||Showing||game.d.Me.HP.Empty)return;
    if(!Choosing&&!(draw==null&&game.Mine))return;
@@ -47,14 +48,9 @@ namespace FateInHand.Play {
    }
   }
   void BeatAudio(){
-   if(progress<.52f||impactPlayed)return;
+   if(progress<Beat.Contact||impactPlayed)return;
    impactPlayed=true;
-   if(!beat.failed){
-    switch(beat.kind){
-     case Fx.Claw:case Fx.Bolt:case Fx.Bounce:case Fx.Blade:case Fx.Breath:
-      Emit("Strike");break;
-    }
-   }
+   if(!beat.failed&&beat.Attack)Emit("Strike");
    if(beat.b!=game.Seat-1)return;
    var me=game.d.Me;
    if(me.HP.Empty||!me.HP.Critical){warned=false;return;}

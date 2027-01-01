@@ -39,12 +39,12 @@ public static class BuildFate {
  public static void Build(){
   Validate();
   PlayerSettings.productName="Fate in Hand";PlayerSettings.companyName="FateInHand";
-  PlayerSettings.bundleVersion="0.8.5";
+  PlayerSettings.bundleVersion="0.9.3";
   PlayerSettings.defaultScreenWidth=1280;PlayerSettings.defaultScreenHeight=720;
   PlayerSettings.fullScreenMode=FullScreenMode.Windowed;PlayerSettings.resizableWindow=true;
   PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone,ScriptingImplementation.Mono2x);
   EditorBuildSettings.scenes=new[]{new EditorBuildSettingsScene(SceneFile,true)};
-  var path=Path.GetFullPath("../outputs/V0.8.5/UnityBuild/FateInHand.exe");
+  var path=Path.GetFullPath("../outputs/V0.9.3/UnityBuild/FateInHand.exe");
   Directory.CreateDirectory(Path.GetDirectoryName(path));
   var result=BuildPipeline.BuildPlayer(new[]{SceneFile},path,BuildTarget.StandaloneWindows64,BuildOptions.None);
   if(result.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded)throw new System.Exception("Windows build failed");

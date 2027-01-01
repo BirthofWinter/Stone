@@ -79,6 +79,33 @@ class Desktop:Ink {
 
  readonly Dictionary<Sculpture,MatrixTransform3D> transforms=new Dictionary<Sculpture,MatrixTransform3D>();
  int revision=-1;
+ readonly Dictionary<int,BitmapSource> lights=new Dictionary<int,BitmapSource>();
+ BitmapSource LightTexture(LightShape shape,int color){
+  int key=(int)shape*16+color;
+  if(!lights.TryGetValue(key,out var bmp)){
+   int size=LightArt.Resolution(shape),c=LightArt.Colors[color];
+   var alpha=LightArt.Mask(shape);
+   var pixels=new byte[alpha.Length*4];
+   for(int j=0;j<alpha.Length;j++){
+    int i=j*4,a=alpha[j];
+    pixels[i]=(byte)((c&255)*a/255);
+    pixels[i+1]=(byte)(((c>>8)&255)*a/255);
+    pixels[i+2]=(byte)((c>>16)*a/255);
+    pixels[i+3]=(byte)a;
+   }
+   bmp=BitmapSource.Create(size,size,96,96,PixelFormats.Pbgra32,null,pixels,size*4);
+   bmp.Freeze();lights[key]=bmp;
+  }
+  return bmp;
+ }
+ public override void Light(LightShape shape,int color,float x,float y,float w,float h,float opacity,float rotation){
+  var bmp=LightTexture(shape,color);
+  pen.PushOpacity(opacity);
+  if(rotation!=0)pen.PushTransform(new RotateTransform(rotation,x,y));
+  pen.DrawImage(bmp,new Rect(x-w*.5,y-h*.5,w,h));
+  if(rotation!=0)pen.Pop();
+  pen.Pop();
+ }
  DrawingContext pen;
  class Surface:FrameworkElement{
   public Action<DrawingContext> draw;
@@ -97,34 +124,447 @@ class Desktop:Ink {
   ft.TextAlignment=TextAlignment.Center;ft.MaxTextWidth=w;ft.MaxTextHeight=h;
   pen.DrawText(ft,new Point(x,y+Math.Max(0,(h-ft.Height)/2)));
  }
- void Assemble(){
-  transforms.Clear();var group=new Model3DGroup();
-  group.Children.Add(new AmbientLight(Brush(0x929BBD).Color));
-  group.Children.Add(new DirectionalLight(Brush(0xFDF2D2).Color,new Vector3D(.48,-.86,-.42)));
-  foreach(var p in t.sky.parts)foreach(var data in p.faces){
-   var mesh=new MeshGeometry3D();
-   foreach(var v in data.Value){
-    mesh.TriangleIndices.Add(mesh.Positions.Count);
-    mesh.Positions.Add(new Point3D(v.x,v.y,v.z));
+ readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<Pt>,MeshGeometry3D> geometryCache=new System.Runtime.CompilerServices.ConditionalWeakTable<List<Pt>,MeshGeometry3D>();
+ static MeshGeometry3D BakeGeometry(List<Pt> data){
+  return BuildLayer(data,false);
+ }
+ static readonly byte[][] radiance=ReadMask();
+ static byte[][] ReadMask(){
+  var masks=new byte[8][];
+  using(var reader=new BinaryReader(File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Radiance.bytes")))){
+   for(int i=0;i<masks.Length;i++){
+    int size=reader.ReadInt32();
+    if(size<1||size>220000)throw new InvalidDataException("Mask size");
+    masks[i]=reader.ReadBytes(size);
+    if(masks[i].Length!=size)throw new EndOfStreamException();
    }
-   var mat=new DiffuseMaterial(Brush(data.Key));
+  }
+  return masks;
+ }
+ readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<Pt>,MeshGeometry3D> lightCache=new System.Runtime.CompilerServices.ConditionalWeakTable<List<Pt>,MeshGeometry3D>();
+ static MeshGeometry3D BuildLayer(List<Pt> data,bool glow){
+  var points=new Point3DCollection(glow?256:data.Count);
+  if(!(data is Sky.SmoothGroup))foreach(var v in data)points.Add(new Point3D(v.x,v.y,v.z));
+  var mesh=new MeshGeometry3D{Positions=points};
+  if(data is Sky.Terrain terrain){
+   var coords=new PointCollection(data.Count+3);
+   foreach(var uv in terrain.uv)coords.Add(new Point(uv.x,uv.y));
+   for(int k=0;k<3;k++){points.Add(points[0]);coords.Add(new Point(k==1?1:0,k==2?1:0));}
+   mesh.TextureCoordinates=coords;
+  }
+  if(data is Sky.SmoothGroup smooth){
+   var normals=new Vector3DCollection(glow?256:data.Count);
+   var coords=new PointCollection(glow?256:data.Count);
+   byte[] mask=(smooth.atlas==Sky.MortAtlas||smooth.atlas==Sky.MimicAtlas)?null:smooth.atlas==Sky.AurienAtlas?Sky.AurienMask:radiance[smooth.atlas];
+   for(int j=0;j<data.Count;j+=3){
+    if((mask!=null&&mask[smooth is Sky.DragonBatch ig?ig.source[j/3]:smooth.firstTriangle+j/3]!=0)!=glow)continue;
+    for(int i=j;i<j+3;i++){
+     var p=data[i];var v=smooth.normals[i];var uv=smooth.uv[i];
+     points.Add(new Point3D(p.x,p.y,p.z));normals.Add(new Vector3D(v.x,v.y,v.z));coords.Add(new Point(uv.x,uv.y));
+    }
+   }
+   if(points.Count==0){mesh.Freeze();return mesh;}
+   mesh.Normals=normals;
+   // Preserve the full brush bounds in every atlas slice using a zero-area triangle.
+   for(int k=0;k<3;k++){points.Add(points[0]);normals.Add(normals[0]);coords.Add(new Point(k==1?1:0,k==2?1:0));}
+   mesh.TextureCoordinates=coords;
+  }
+  mesh.Freeze();return mesh;
+ }
+ static readonly Material[] skins=new Material[11];
+ static readonly Material[] emitters=new Material[11];
+ static Material Skin(int index){
+  if(skins[index]!=null)return skins[index];
+  var file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,index==Sky.MortAtlas?"Mort.png":index==Sky.MimicAtlas?"Mimic.png":index==Sky.AurienAtlas?"Aurien.png":"Ignis"+index+".png");
+  var texture=new BitmapImage(new Uri(file));texture.Freeze();
+  var result=new MaterialGroup();
+  result.Children.Add(new DiffuseMaterial(new ImageBrush(texture){Stretch=Stretch.Fill}));
+  if(index==Sky.MimicAtlas||index==Sky.MortAtlas){
+   result.Children.Clear();
+   result.Children.Add(new DiffuseMaterial(Brushes.Black));
+   result.Children.Add(new EmissiveMaterial(new ImageBrush(texture){Stretch=Stretch.Fill}));
+   result.Freeze();return skins[index]=result;
+  }
+  var sheen=new BitmapImage(new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Sheen"+index+".png")));
+  sheen.Freeze();
+  result.Children.Add(new SpecularMaterial(new ImageBrush(sheen){Stretch=Stretch.Fill},28));
+  var fire=new MaterialGroup();
+  fire.Children.Add(new DiffuseMaterial(Brushes.Black));
+  fire.Children.Add(new EmissiveMaterial(new ImageBrush(texture){Stretch=Stretch.Fill}));
+  emitters[index]=fire;
+  emitters[index].Freeze();
+  result.Freeze();return skins[index]=result;
+ }
+ static readonly Material[] ground=new Material[7];
+ static Material Ground(int tile){
+  if(ground[tile]!=null)return ground[tile];
+  if(tile==5||tile==6){
+   var paint=new RadialGradientBrush();
+   Color hue=tile==5?Color.FromRgb(11,150,255):Color.FromRgb(255,35,76);
+   Color rim=tile==5?Color.FromRgb(153,249,255):Color.FromRgb(255,201,176);
+   void Stop(double radius,Color c,byte alpha){
+    c.A=alpha;paint.GradientStops.Add(new GradientStop(c,radius));
+   }
+   Stop(0,Color.FromRgb(18,10,37),102);
+   Stop(.48,Color.FromRgb(18,10,37),42);
+   Stop(.59,hue,49);Stop(.61,rim,185);Stop(.63,hue,60);
+   Stop(.675,hue,247);Stop(.712,rim,255);Stop(.733,hue,255);
+   Stop(.765,hue,225);Stop(.835,hue,62);Stop(1,hue,0);
+   var ring=new DiffuseMaterial(paint);ring.Freeze();return ground[tile]=ring;
+  }
+  if(tile>=2){
+   bool glow=tile>=3;
+   var paint=new RadialGradientBrush();
+   paint.GradientStops.Add(new GradientStop(tile==4?Color.FromArgb(180,255,182,58):glow?Color.FromArgb(94,64,185,255):Color.FromArgb(184,5,9,22),0));
+   paint.GradientStops.Add(new GradientStop(tile==4?Color.FromArgb(59,255,118,12):glow?Color.FromArgb(42,35,133,255):Color.FromArgb(114,5,9,22),.41));
+   paint.GradientStops.Add(new GradientStop(tile==4?Color.FromArgb(0,255,126,18):glow?Color.FromArgb(0,30,125,230):Color.FromArgb(0,5,9,22),1));
+   Material m=glow?(Material)new EmissiveMaterial(paint):new DiffuseMaterial(paint);
+   m.Freeze();return ground[tile]=m;
+  }
+  var img=new BitmapImage(new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,tile==0?"Astrolabe.png":"Basalt.png")));
+  img.Freeze();
+  var layers=new MaterialGroup();
+  var stone=new DiffuseMaterial(new ImageBrush(img){Stretch=Stretch.Fill});
+  if(tile==0)stone.Color=Color.FromRgb(224,225,240);
+  layers.Children.Add(stone);
+  if(tile==0)layers.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(31,24,19)),25));
+  layers.Freeze();return ground[tile]=layers;
+ }
+ readonly ImageBrush menuSky,arenaSky;
+ readonly ImageBrush[] mist=new ImageBrush[2];
+ readonly Grid air=new Grid{IsHitTestVisible=false};
+ void CreateMist(){
+  var pixels=CloudSea.Pixels();
+  var tex=BitmapSource.Create(CloudSea.W,CloudSea.H,96,96,PixelFormats.Bgra32,null,pixels,CloudSea.W*4);
+  tex.Freeze();
+  var fade=new RadialGradientBrush(Colors.White,Colors.Transparent){RadiusX=.6,RadiusY=.65};
+  fade.GradientStops.Insert(1,new GradientStop(Colors.White,.62));
+  air.OpacityMask=fade;
+  for(int k=0;k<2;k++){
+   mist[k]=new ImageBrush(tex){Stretch=Stretch.Fill,TileMode=TileMode.Tile,ViewportUnits=BrushMappingMode.Absolute,Opacity=k==0?.62:.88};
+   air.Children.Add(new System.Windows.Shapes.Rectangle{Fill=mist[k],Clip=new RectangleGeometry(k==0?new Rect(0,78,1280,416):new Rect(0,362,1280,340))});
+  }
+  page.Children.Add(air);
+ }
+ void Drift(double seconds){
+  mist[0].Viewport=new Rect((seconds*5)%1520,78,1520,416);
+  mist[1].Viewport=new Rect((seconds*12+381)%1160,362,1160,340);
+ }
+ // Only the static layer is supersampled. The same live meshes continue over the resolved image.
+ readonly Viewport3D bubbles=new Viewport3D{IsHitTestVisible=false,Visibility=Visibility.Collapsed};
+ readonly List<(Sky.Bubble bead,MatrixTransform3D transform,int seed)> floating=new List<(Sky.Bubble,MatrixTransform3D,int)>();
+ void FloatBubbles(double seconds){
+  foreach(var item in floating){
+   var v=item.bead.Offset(seconds,item.seed);
+   var m=Matrix3D.Identity;m.Translate(new Vector3D(v.x,v.y,v.z));
+   item.transform.Matrix=m;
+  }
+ }
+ readonly List<(Sculpture owner,Sky.JointBatch joint,MatrixTransform3D pose)> joints=new List<(Sculpture,Sky.JointBatch,MatrixTransform3D)>();
+ // The WPF player updates only the blended bands, using the same weights as Unity.
+ sealed class SkinStrip {
+  readonly Sculpture actor;
+  readonly Sky.DragonBatch batch;
+  readonly int[] corners;
+  Point3DCollection spare;
+  readonly Matrix3D[] pose=new Matrix3D[16];
+  public readonly MeshGeometry3D mesh;
+  public SkinStrip(Sculpture owner,Sky.DragonBatch data,MeshGeometry3D source,bool glow){
+   actor=owner;batch=data;
+   mesh=new MeshGeometry3D{Normals=source.Normals,TextureCoordinates=source.TextureCoordinates};
+   corners=new int[source.Positions.Count-3];
+   mesh.Positions=new Point3DCollection(source.Positions);
+   spare=new Point3DCollection(source.Positions);
+   int k=0;var mask=radiance[data.atlas];
+   for(int i=0;i<data.source.Length;i++)if((mask[data.source[i]]!=0)==glow)
+    for(int j=0;j<3;j++)corners[k++]=3*i+j;
+   Sample(0);
+  }
+  public void Sample(double seconds){
+   for(int b=0;b<16;b++){
+    batch.bones[b].Sample(actor,seconds,out var p,out var x,out var y,out var z);
+    pose[b]=new Matrix3D(x.x,x.y,x.z,0,y.x,y.y,y.z,0,z.x,z.y,z.z,0,p.x,p.y,p.z,1);
+   }
+   // Populate a detached buffer: no per-vertex notifications on the live model.
+   var points=spare;
+   var w=batch.binding;
+   for(int j=0;j<corners.Length;j++){
+    int i=corners[j];var p=batch[i];var v=new Point3D(p.x,p.y,p.z);
+    var a=pose[w[i*3]].Transform(v);double t=w[i*3+2]/255.0;
+    points[j]=t==0?a:a+(pose[w[i*3+1]].Transform(v)-a)*t;
+   }
+   for(int j=corners.Length;j<corners.Length+3;j++)points[j]=points[0];
+   spare=mesh.Positions;mesh.Positions=points;
+  }
+ }
+ readonly List<SkinStrip> strips=new List<SkinStrip>();
+ bool liveRig;
+ void AnimateJoints(double seconds){
+  foreach(var strip in strips)strip.Sample(seconds);
+  foreach(var item in joints){
+   item.joint.Sample(item.owner,seconds,out var p,out var x,out var y,out var z);
+   item.pose.Matrix=new Matrix3D(x.x,x.y,x.z,0,y.x,y.y,y.z,0,z.x,z.y,z.z,0,p.x,p.y,p.z,1);
+  }
+ }
+ readonly Dictionary<int,int> burnStages=new Dictionary<int,int>();
+ readonly Dictionary<MagicMesh,Int32Collection> topology=new Dictionary<MagicMesh,Int32Collection>();
+ readonly Model3DGroup magicLayer=new Model3DGroup();
+ readonly Dictionary<int,Material> magicMaterials=new Dictionary<int,Material>();
+ readonly System.Windows.Media.Effects.BlurEffect tremor=new System.Windows.Media.Effects.BlurEffect();
+ readonly Model3DGroup chainLayer=new Model3DGroup();
+ readonly List<GeometryModel3D> chainPool=new List<GeometryModel3D>();
+ MeshGeometry3D steelMesh;
+ Material steelMaterial;
+ void RenderChains(){
+  int n=t.links.Count;
+  while(chainLayer.Children.Count>n)chainLayer.Children.RemoveAt(chainLayer.Children.Count-1);
+  if(n==0)return;
+  if(steelMesh==null){
+   var points=new Point3DCollection();var normals=new Vector3DCollection();
+   foreach(var v in ChainSteel.vertices)points.Add(new Point3D(v.x,v.y,v.z));
+   foreach(var v in ChainSteel.normals)normals.Add(new Vector3D(v.x,v.y,v.z));
+   steelMesh=new MeshGeometry3D{Positions=points,Normals=normals,TriangleIndices=new Int32Collection(ChainSteel.triangles)};
+   steelMesh.Freeze();
+   var steel=new MaterialGroup();
+   steel.Children.Add(new DiffuseMaterial(Brush(0x594E85)));
+   steel.Children.Add(new SpecularMaterial(Brush(0xE7DEFF),19));
+   steel.Children.Add(new SpecularMaterial(Brush(0x9073FF),5));
+   steel.Freeze();steelMaterial=steel;
+  }
+  for(int i=0;i<n;i++){
+   if(i==chainPool.Count)chainPool.Add(new GeometryModel3D(steelMesh,steelMaterial){Transform=new MatrixTransform3D()});
+   var piece=chainPool[i];
+   if(i==chainLayer.Children.Count)chainLayer.Children.Add(piece);
+   var link=t.links[i];Pt p=link.center,x=link.axis,y=link.side,z=link.normal;
+   var pose=new Matrix3D(x.x,x.y,x.z,0,y.x,y.y,y.z,0,z.x,z.y,z.z,0,p.x,p.y,p.z,1);
+   var tr=(MatrixTransform3D)piece.Transform;
+   if(tr.Matrix!=pose)tr.Matrix=pose;
+  }
+  magicLayer.Children.Add(chainLayer);
+ }
+ readonly Dictionary<MagicMesh,GeometryModel3D> orbitalModels=new Dictionary<MagicMesh,GeometryModel3D>();
+ void RenderMagic(){
+  void Orbit(MagicMesh m,GeometryModel3D model){
+   float k=m.orbitScale;var c=m.orbitCenter;
+   var tr=(MatrixTransform3D)model.Transform;
+   var mat=new Matrix3D(k,0,0,0,0,k,0,0,0,0,k,0,c.x,c.y,c.z,1);
+   if(tr.Matrix!=mat)tr.Matrix=mat;
+   magicLayer.Children.Add(model);
+  }
+  magicLayer.Children.Clear();RenderChains();
+  foreach(var m in t.magic){
+   if(!m.Visible)continue;
+   if(m.orbital&&orbitalModels.TryGetValue(m,out var cached)){Orbit(m,cached);continue;}
+   if(!magicMaterials.TryGetValue(m.rgb,out var mat)||(m.Fire&&burnStages[m.rgb]!=m.burn)){
+    var brush=new SolidColorBrush(Color.FromArgb(m.opacity,(byte)(m.rgb>>16),(byte)(m.rgb>>8),(byte)m.rgb));
+    // Pure emissive layers add to white at intersections. Keep a shaded body.
+    mat=new DiffuseMaterial(brush);
+    if(m.opacity<255){
+     var lit=new MaterialGroup();lit.Children.Add(mat);
+     lit.Children.Add(new EmissiveMaterial(new SolidColorBrush(Color.FromArgb(255,
+      (byte)(brush.Color.R/7),(byte)(brush.Color.G/7),(byte)(brush.Color.B/7)))));
+     mat=lit;
+    }
+    if(m.surface!=0){
+     byte[] rgba=m.Texture(true);int n=MagicMesh.Side;
+     if(m.Fire)burnStages[m.rgb]=m.burn;
+     var image=BitmapSource.Create(n,n,96,96,PixelFormats.Bgra32,null,rgba,n*4);
+     var layered=new MaterialGroup();
+     layered.Children.Add(new DiffuseMaterial(new ImageBrush(image){Opacity=.68}));
+     layered.Children.Add(new EmissiveMaterial(new ImageBrush(image){Opacity=.54}));
+     mat=layered;
+    }
+    mat.Freeze();magicMaterials[m.rgb]=mat;
+   }
+   var vertices=new Point3DCollection(m.points.Count);
+   foreach(var p in m.points)vertices.Add(new Point3D(p.x,p.y,p.z));
+   if(!topology.TryGetValue(m,out var indices)||!m.FixedTopology||indices.Count!=m.indices.Count){
+    indices=new Int32Collection(m.indices);indices.Freeze();
+    if(m.FixedTopology)topology[m]=indices;
+   }
+   var mesh=new MeshGeometry3D{Positions=vertices,TriangleIndices=indices};
+   if(m.surface!=0){
+    var uv=new PointCollection(m.uv.Count);
+    foreach(var q in m.uv)uv.Add(new Point(q.x,q.y));
+    mesh.TextureCoordinates=uv;
+   }
+   mesh.Freeze();
+   var shape=new GeometryModel3D(mesh,mat){BackMaterial=mat};
+   if(m.orbital){
+    shape.Transform=new MatrixTransform3D();orbitalModels.Add(m,shape);Orbit(m,shape);
+   }else magicLayer.Children.Add(shape);
+  }
+  if(!scene.IsLoaded&&magicLayer.Children.Count>0)InvalidateBoard();
+  if(t.shock>0)tremor.Radius=26*t.shock;
+  var blur=t.shock>0?tremor:null;
+  if(scene.Effect!=blur)scene.Effect=bubbles.Effect=resolved.Effect=blur;
+ }
+ void Assemble(){
+  t.sky.WarmForms(t.game,body=>{
+   Skin(body.atlas);
+   geometryCache.GetValue(body,BakeGeometry);
+   lightCache.GetValue(body,src=>BuildLayer(src,true));
+  });
+  joints.Clear();strips.Clear();
+  liveRig=false;
+  if(scene.IsLoaded)foreach(var actor in t.sky.pawns)if(actor!=null)foreach(var data in actor.faces.Values)if(data is Sky.JointBatch)liveRig=true;
+  floating.Clear();var fluid=new Model3DGroup();
+  air.Visibility=t.game==null?Visibility.Collapsed:Visibility.Visible;
+  page.Background=t.game==null?menuSky:arenaSky;
+  transforms.Clear();var group=new Model3DGroup();var translucent=new Model3DGroup();
+  group.Children.Add(new AmbientLight(Brush(0x747DA3).Color));
+  group.Children.Add(new DirectionalLight(Brush(0xFFF0D9).Color,new Vector3D(.48,-.82,-.51)));
+  group.Children.Add(new DirectionalLight(Brush(0x91A2E4).Color,new Vector3D(-.74,-.2,.81)));
+  foreach(var p in t.sky.parts)foreach(var data in p.faces){
+   var mesh=geometryCache.GetValue(data.Value,BakeGeometry);
+   var mat=data.Value is Sky.SmoothGroup surface?Skin(surface.atlas):data.Value is Sky.Terrain tile?Ground(tile.tile):new DiffuseMaterial(Brush(data.Key));
    if(!transforms.TryGetValue(p,out var pos))transforms[p]=pos=new MatrixTransform3D();
-   mesh.Freeze();mat.Freeze();
-   group.Children.Add(new GeometryModel3D(mesh,mat){BackMaterial=mat,Transform=pos});
+   if(!mat.IsFrozen)mat.Freeze();
+   if(data.Value is Sky.Bubble bead&&!Sky.GelAnimated){
+    var shift=new MatrixTransform3D();floating.Add((bead,shift,t.sky.pawns.IndexOf(p)));
+    var local=new Transform3DGroup();local.Children.Add(shift);local.Children.Add(pos);
+    fluid.Children.Add(new GeometryModel3D(mesh,mat){BackMaterial=mat,Transform=local});
+    continue;
+   }
+   bool live=liveRig&&(t.sky.pawns.Contains(p));
+   var layer=live?fluid:data.Value is Sky.Terrain fx&&fx.tile>=2?translucent:group;
+   Transform3D placement=pos;
+   if(data.Value is Sky.DragonBatch dragon&&dragon.Blended){
+    void Attach(MeshGeometry3D source,Material paint,bool glow){
+     if(source.Positions.Count==0)return;
+     var strip=new SkinStrip(p,dragon,source,glow);strips.Add(strip);
+     layer.Children.Add(new GeometryModel3D(strip.mesh,paint){BackMaterial=paint,Transform=pos});
+    }
+    Attach(mesh,mat,false);
+    Attach(lightCache.GetValue(dragon,src=>BuildLayer(src,true)),emitters[dragon.atlas],true);
+    continue;
+   }
+   if(data.Value is Sky.JointBatch joint){
+    var pose=new MatrixTransform3D();joints.Add((p,joint,pose));
+    var local=new Transform3DGroup();local.Children.Add(pose);local.Children.Add(pos);
+    placement=local;
+   }
+   if(mesh.Positions.Count!=0)layer.Children.Add(new GeometryModel3D(mesh,mat){BackMaterial=mat,Transform=placement});
+   if(data.Value is Sky.SmoothGroup lit){
+    var bright=lightCache.GetValue(lit,src=>BuildLayer(src,true));
+    var fire=emitters[lit.atlas];
+    if(bright.Positions.Count!=0)layer.Children.Add(new GeometryModel3D(bright,fire){BackMaterial=fire,Transform=placement});
+   }
   }
 
+  group.Children.Add(translucent);
   scene.Children.Clear();scene.Children.Add(new ModelVisual3D{Content=group});
+  bubbles.Children.Clear();
+  if(liveRig||floating.Count!=0){
+   if(liveRig){
+    var lights=new Model3DGroup();
+    lights.Children.Add(group.Children[0].Clone());
+    lights.Children.Add(group.Children[1].Clone());
+    bubbles.Children.Add(new ModelVisual3D{Content=lights});
+   }
+   scene.Children.Add(new ModelVisual3D{Content=fluid});
+   bubbles.Children.Add(new ModelVisual3D{Content=fluid});
+  }
+  if(scene.IsLoaded){
+   scene.Children.Add(new ModelVisual3D{Content=magicLayer});
+   bubbles.Children.Add(new ModelVisual3D{Content=magicLayer});
+  }else group.Children.Add(magicLayer);
   revision=t.sky.revision;
  }
+ // Cache only a stationary board. Keep controls, text and pointer feedback live.
+ readonly Image resolved=new Image{IsHitTestVisible=false,Stretch=Stretch.Fill,Width=1280,Height=720};
+ bool enhance=true;
+ long lastMotion;
+ int cachedWidth,boardGeneration;
+ bool rendering;
+ void InvalidateBoard(){
+  boardGeneration++;lastMotion=clock.ElapsedMilliseconds;
+  if(resolved.Source!=null){resolved.Source=null;scene.Opacity=1;bubbles.Visibility=Visibility.Collapsed;}
+ }
+ // Resolve each 2x2 block once, then restore limited local contrast on opaque surfaces.
+ static BitmapSource ResolvePixels(BitmapSource source){
+  int w=source.PixelWidth/2,h=source.PixelHeight/2,stride=w*4;
+  var raw=new byte[stride*h*4];
+  source.CopyPixels(raw,stride*2,0);
+  var avg=new byte[stride*h];
+  for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+   int p=y*stride+x*4,q=y*stride*4+x*8;
+   for(int c=0;c<4;c++,q++)avg[p+c]=(byte)((raw[q]+raw[q+4]+raw[q+stride*2]+raw[q+stride*2+4]+2)>>2);
+  }
+  var pixels=(byte[])avg.Clone();
+  for(int y=1;y<h-1;y++)for(int x=1;x<w-1;x++){
+   int i=y*stride+x*4;
+   if(avg[i+3]!=255||avg[i-1]!=255||avg[i+7]!=255||avg[i+3-stride]!=255||avg[i+3+stride]!=255)continue;
+   for(int c=0;c<3;c++,i++){
+    int edge=4*avg[i]-avg[i-4]-avg[i+4]-avg[i-stride]-avg[i+stride];
+    int value=avg[i]+Math.Max(-12,Math.Min(12,edge/8));
+    pixels[i]=(byte)Math.Max(0,Math.Min(255,value));
+   }
+  }
+  var frame=BitmapSource.Create(w,h,96,96,PixelFormats.Pbgra32,null,pixels,stride);
+  frame.Freeze();return frame;
+ }
+ void ResolveBoard(double scale){
+  if(!enhance||(t.sky.pawns.Count==0&&!t.Inspecting)||scale<=0||scale>=2)return;
+  int w=32*(int)Math.Ceiling(Math.Min(120,80*scale));
+  if(rendering||(resolved.Source!=null&&cachedWidth==w))return;
+  InvalidateBoard();
+  // Share frozen geometry and materials with a separate STA, snapshot only transforms.
+  var state=(Model3D)((ModelVisual3D)scene.Children[0]).Content.GetCurrentValueAsFrozen();
+  var camera=(Camera)scene.Camera.GetCurrentValueAsFrozen();
+  int ticket=boardGeneration;
+  bool offline=!scene.IsLoaded;
+  BitmapSource result=null;
+  void Finish(){
+   rendering=false;
+   if(ticket!=boardGeneration)return;
+   if(result==null){enhance=false;return;}
+   resolved.Source=result;cachedWidth=w;scene.Opacity=0;
+   if(scene.IsLoaded||liveRig||floating.Count!=0)bubbles.Visibility=Visibility.Visible;
+  }
+  var worker=new System.Threading.Thread(()=>{
+   try{
+    var layer=new Viewport3D{Camera=camera};
+    layer.Children.Add(new ModelVisual3D{Content=state});
+    layer.Measure(new Size(w,w*9/16));layer.Arrange(new Rect(0,0,w,w*9/16));layer.UpdateLayout();
+    var target=new RenderTargetBitmap(w,w*9/16,96,96,PixelFormats.Pbgra32);
+    target.Render(layer);
+    if(scale<=1.5)result=ResolvePixels(target);
+    else{target.Freeze();result=target;}
+   }catch(Exception ex){Trace.WriteLine(ex);}
+   finally{
+    Dispatcher.CurrentDispatcher.InvokeShutdown();
+    if(!offline)page.Dispatcher.BeginInvoke(new Action(Finish));
+   }
+  }){IsBackground=true};
+  worker.SetApartmentState(System.Threading.ApartmentState.STA);
+  rendering=true;worker.Start();
+  if(offline){worker.Join();Finish();if(result==null)throw new Exception("Board resolve failed");}
+ }
  void Refresh(){
-  if(t.sky.revision!=revision)Assemble();
+  if(t.game!=null)Drift(scene.IsLoaded?clock.Elapsed.TotalSeconds:0);
+  if(t.sky.revision!=revision){InvalidateBoard();Assemble();}
   var lens=(OrthographicCamera)scene.Camera;
+  if(lens.Width!=1280/t.cam.zoom||lens.Position!=new Point3D(t.cam.x+t.ShakeX,900,1200+t.cam.z+t.ShakeZ))InvalidateBoard();
   lens.Width=1280/t.cam.zoom;
-  lens.Position=new Point3D(t.cam.x,900,1200+t.cam.z);
+  lens.Position=new Point3D(t.cam.x+t.ShakeX,900,1200+t.cam.z+t.ShakeZ);
   foreach(var kv in transforms){
    var p=kv.Key;var v=kv.Value;
-   var mat=new Matrix3D(p.sx,0,0,0, 0,p.sy,0,0, 0,0,p.sz,0, p.x,p.y,p.z,1);
-   if(v.Matrix!=mat)v.Matrix=mat;
+   var x=p.Rotate(new Pt(p.sx,0,0));var y=p.Rotate(new Pt(0,p.sy,0));var z=p.Rotate(new Pt(0,0,p.sz));
+   var offset=p.TurnPoint(new Pt());
+   var mat=new Matrix3D(x.x,x.y,x.z,0,y.x,y.y,y.z,0,z.x,z.y,z.z,0,p.x+offset.x,p.y+offset.y,p.z+offset.z,1);
+   if(v.Matrix!=mat){InvalidateBoard();v.Matrix=mat;}
+  }
+  AnimateJoints(clock.Elapsed.TotalSeconds);
+  FloatBubbles(clock.Elapsed.TotalSeconds);
+  RenderMagic();
+  if(enhance&&scene.IsLoaded&&!t.Playing&&clock.ElapsedMilliseconds-lastMotion>=160&&(t.sky.pawns.Count>0||t.Inspecting)){
+   var source=PresentationSource.FromVisual(page);
+   if(source!=null){
+    var m=page.TransformToAncestor(source.RootVisual);
+    double scale=(m.Transform(new Point(1280,0)).X-m.Transform(new Point()).X)*source.CompositionTarget.TransformToDevice.M11/1280;
+    if(scale>=2)InvalidateBoard();else ResolveBoard(scale);
+   }
   }
   hud.InvalidateVisual();
  }
@@ -142,6 +582,7 @@ class Desktop:Ink {
   try{Directory.CreateDirectory(Path.GetDirectoryName(prefs));File.WriteAllText(prefs,saved.ToString());}
   catch(IOException){}catch(UnauthorizedAccessException){}
  }
+ double lastVolumeTime;
  void Frame(){
   SaveOptions();
   t.Tick(clock.ElapsedMilliseconds);Refresh();
@@ -153,16 +594,27 @@ class Desktop:Ink {
    if(currentMusic==Table.ThemeKey)score.Play();
    else{score.Pause();resultMusic.Open(Clip(currentMusic));resultMusic.Play();}
   }
-  score.Volume+=Math.Max(-.045,Math.Min(.045,t.MusicLevel-score.Volume));
+  double fade=Math.Min(.2,Math.Max(0,clock.Elapsed.TotalSeconds-lastVolumeTime)*1.125);
+  lastVolumeTime=clock.Elapsed.TotalSeconds;
+  score.Volume+=Math.Max(-fade,Math.Min(fade,t.MusicLevel-score.Volume));
   foreach(var item in players)item.Value.IsMuted=!t.SoundEnabled(item.Key);
  }
  Desktop(string optionsPath=null){
+  t.WarmMagic();
+  // Convert large masks before the opening frame without lowering portrait or text quality.
+  foreach(int tint in new[]{1,5})LightTexture(LightShape.Lens,tint);
+  foreach(int tint in new[]{3,9,12,13})LightTexture(LightShape.Stream,tint);
+  LightTexture(LightShape.Core,15);LightTexture(LightShape.Rune,3);
   prefs=optionsPath??defaultPrefs;
   var image=new BitmapImage(new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Dusk.png")));
-  page.Background=new ImageBrush(image);
+  menuSky=new ImageBrush(image);
+  arenaSky=new ImageBrush(new BitmapImage(new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Twilight.png")))){Stretch=Stretch.UniformToFill};
+  page.Background=menuSky;
   scene.Camera=new OrthographicCamera(new Point3D(0,900,1200),new Vector3D(0,-.6,-.8),new Vector3D(0,.8,-.6),1280){FarPlaneDistance=4500};
   hud.draw=dc=>{pen=dc;t.Paint(this);};
-  page.Children.Add(scene);page.Children.Add(hud);
+  RenderOptions.SetBitmapScalingMode(resolved,BitmapScalingMode.HighQuality);
+  RenderOptions.SetBitmapScalingMode(hud,BitmapScalingMode.HighQuality);
+  CreateMist();page.Children.Add(scene);page.Children.Add(resolved);bubbles.Camera=scene.Camera;page.Children.Add(bubbles);page.Children.Add(hud);
   page.MouseMove+=(s,e)=>{var point=e.GetPosition(page);t.PointAt((int)point.X,(int)point.Y);};
   page.MouseLeave+=(s,e)=>t.PointAt(-1,-1);
   page.MouseWheel+=(s,e)=>{t.ScrollHistory(-Math.Sign(e.Delta));Refresh();};
@@ -175,12 +627,17 @@ class Desktop:Ink {
  }
  void Save(string filename){
   page.Measure(new Size(1280,720));page.Arrange(new Rect(0,0,1280,720));page.UpdateLayout();
+  ResolveBoard(1);page.UpdateLayout();
   var img=new RenderTargetBitmap(1280,720,96,96,PixelFormats.Pbgra32);img.Render(page);
   var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(img));
   using(var f=File.Create(filename))png.Save(f);
  }
  [STAThread]static int Main(string[] args){
   try{
+   Sky.LoadMort(File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Mort.bytes")));
+   Sky.LoadMimic(File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Mimic.bytes")));
+   Sky.LoadAurien(File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Aurien.bytes")));
+   Sky.LoadIgnis(File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Ignis.bytes")));
    var app=new Application();var game=new Desktop();
    if(args.Length==2&&args[0]=="--preview"){
     var samples=Environment.GetEnvironmentVariable("FIH_TEST_DIRECTORY");
@@ -228,8 +685,8 @@ class Desktop:Ink {
     t.Tick(750);game.Refresh();game.Save(Path.Combine(args[1],"Round.png"));
     t.Tick(Table.RoundMs);
     t.Tick(Table.RoundMs+450);game.Refresh();game.page.UpdateLayout();
-    t.Click(1242,30);game.Refresh();game.Save(Path.Combine(args[1],"DrawSettings.png"));
-    t.Click(1242,30);game.Refresh();
+    t.PointAt(1242,30);game.Refresh();game.Save(Path.Combine(args[1],"DrawSettings.png"));
+    t.PointAt(-1,-1);game.Refresh();
     var d=t.TestDuel;
     d.Submit(d.Window,2,FateInHand.Core.Hand.Rock,50);
     d.Submit(d.Window,3,FateInHand.Core.Hand.Scissors,50);
@@ -239,7 +696,7 @@ class Desktop:Ink {
     t.Click(645,535);t.Tick(Table.RoundMs+1910);game.Refresh();game.Save(Path.Combine(args[1],"Flip.png"));
     t.Tick(Table.RoundMs+3100);game.Refresh();game.Save(Path.Combine(args[1],"Result.png"));
     if(!t.CanConfirm)throw new Exception("result not displayed");
-    t.Click(640,535);
+    t.Shortcut('\r');
     if(t.Showing)throw new Exception("result not closed");
     t.Tick(Table.RoundMs+3550);game.Refresh();game.Save(Path.Combine(args[1],"Order.png"));
     void chooseRock(){
@@ -286,6 +743,7 @@ class Desktop:Ink {
     t.Click(1240,419);
     foreach(var seat in new[]{2,3,4})d.Submit(d.Window,seat,FateInHand.Core.Hand.Paper,0);
     advance(4400);advance(6000);
+    t.Shortcut('\r');
     if(t.CanConfirm||!t.Revealed||!t.records)throw new Exception("spectator state");
     game.Save(Path.Combine(args[1],"Spectator.png"));
     t.Click(640,535);advance(7799);
@@ -307,22 +765,36 @@ class Desktop:Ink {
     return 0;
    }
    game.t.CopyAddress=System.Windows.Clipboard.SetText;game.t.EnableHistory();game.LoadOptions();game.StartAudio();
-   var window=new Window{Title="命运在手    /    浮空遗迹    V0.8.5",Background=Brushes.Black,
+   var window=new Window{Title="命运在手    /    浮空遗迹    V0.9.16.6",Background=Brushes.Black,
     Width=Math.Min(SystemParameters.WorkArea.Width,1296),Height=Math.Min(SystemParameters.WorkArea.Height,760),
     MinWidth=780,MinHeight=460,WindowStartupLocation=WindowStartupLocation.CenterScreen,Content=new Viewbox{Child=game.page}};
    window.TextInput+=(s,e)=>{foreach(var ch in e.Text)if(ch!='\b')game.t.TypeAddress(ch);};
    window.KeyDown+=(s,e)=>{
     if(!e.IsRepeat&&System.Windows.Input.Keyboard.Modifiers==System.Windows.Input.ModifierKeys.None){
+     if(e.Key==System.Windows.Input.Key.F11){window.WindowState=window.WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;return;}
+     if(e.Key==System.Windows.Input.Key.F8){game.enhance=!game.enhance;game.InvalidateBoard();window.Title="命运在手    /    V0.9.16.6    静态超采样 "+(game.enhance?"开":"关");return;}
      var key=e.Key.ToString();
-     if(key.Length==1)game.t.Shortcut(key[0]);
+     if(e.Key==System.Windows.Input.Key.Return)game.t.Shortcut('\r');
+     else if(key.Length==1)game.t.Shortcut(key[0]);
      else if(key.Length==2&&key[0]=='D')game.t.Shortcut(key[1]);
     }
     if(e.Key==System.Windows.Input.Key.Escape)game.t.CancelAction();if(e.Key==System.Windows.Input.Key.Back)game.t.TypeAddress('\b');};
    window.Closed+=(s,e)=>{game.t.CloseLan();game.SaveOptions();game.CloseAudio();};
-   var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
-   timer.Tick+=(s,e)=>game.Frame();timer.Start();
+   // Follow presented frames. Avoid scheduling another expensive update for the same frame.
+   TimeSpan presented=TimeSpan.MinValue;
+   void Present(object sender,EventArgs e){
+    var time=((RenderingEventArgs)e).RenderingTime;
+    if(time==presented||window.WindowState==WindowState.Minimized)return;
+    presented=time;game.Frame();
+   }
+   var background=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
+   background.Tick+=(s,e)=>{if(window.WindowState==WindowState.Minimized)game.Frame();};
+   window.StateChanged+=(s,e)=>background.IsEnabled=window.WindowState==WindowState.Minimized;
+   window.Closed+=(s,e)=>{background.Stop();CompositionTarget.Rendering-=Present;};
+   CompositionTarget.Rendering+=Present;
    return app.Run(window);
   }catch(Exception e){File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"LaunchError.txt"),e.ToString());return 1;}
  }
 }
+
 

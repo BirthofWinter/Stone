@@ -2,7 +2,7 @@ using System;
 using FateInHand.Core;
 
 namespace FateInHand.Play {
- public enum Front { Home, Codex, Guide, Settings, Selection, Lan, Archive }
+ public enum Front { Home, Codex, Guide, Selection, Lan, Archive, Training }
  public partial class Table {
   public Front screen=Front.Home;
   public bool revealSound=true,followStart,openLog;
@@ -39,25 +39,26 @@ namespace FateInHand.Play {
     FrontButton(44,452,350,72,"开 始 试 炼",EnterSelection,true,28);
     FrontButton(44,537,350,52,"局域网   1v1  /  2v2",OpenLan,false,21);
     g.Label(31,590,376,32,"本地试炼  ·  局域网真人对战",16,sub);
-    FrontButton(1020,6,256,71,"游 戏 设 置",()=>screen=Front.Settings);
+    FrontButton(486,642,184,67,"新手演练",StartTraining);
     if(journal!=null)FrontButton(683,642,184,67,"对局历史",OpenArchive);
     FrontButton(880,642,184,67,"角色图鉴",()=>{heroPage=(int)roster[localSeat-1];screen=Front.Codex;});
     FrontButton(1077,642,192,67,"玩法说明",()=>{screen=Front.Guide;lesson=0;practice=0;opponent=Hand.Rock;});
-    g.Label(12,673,168,35,"V0.8.5",16,white);
+    g.Label(12,673,168,35,"V0.9.16.6",16,white);
   }
   void PaintFront(){
    PaintHome();
    if(screen==Front.Home)return;
    hits.Clear();g.Dim();
    Frame(95,46,1090,628,0xBA995F,dark,2);
+   if(screen==Front.Training){TrainingPanel();return;}
    if(screen==Front.Archive){PaintStats();return;}
    if(screen==Front.Lan){PaintLan();return;}
-   g.Label(300,64,680,55,screen==Front.Codex?"角 色 图 鉴":screen==Front.Guide?"玩 法 说 明":"游 戏 设 置",30,gold);
+   g.Label(300,64,680,55,screen==Front.Codex?"角 色 图 鉴":"玩 法 说 明",30,gold);
    g.Box(128,129,1024,1,0x655942);
    Button(132,73,146,38,"返回主界面",()=>screen=Front.Home,false,16);
    if(screen==Front.Codex)Codex();
    else if(screen==Front.Guide)Guide();
-   else Settings();
+
   }
   void Codex(){
    for(int i=0;i<4;i++){
@@ -78,6 +79,7 @@ namespace FateInHand.Play {
    g.Label(x,546,740,80,tales[id],18,sub);
   }
   void Guide(){
+   Button(976,73,164,38,"新手演练",StartTraining,true,16);
    string[] topics={"猜拳练习","行动顺序","移动与战斗","状态与胜负"};
    for(int i=0;i<4;i++){
     int k=i;Button(139+253*i,150,242,48,topics[i],()=>lesson=k,lesson==i,19);
@@ -100,9 +102,9 @@ namespace FateInHand.Play {
    }
    string[] lines=lesson==1?new[]{
     "争夺行动权","单挑每回合一人行动。团队战四人存活时两人行动，剩两人或三人时一人行动。",
-    "同队也能拿到两个名额。超时者本轮淘汰，剩余人数不超过空缺时直接晋级。",
+    "有效参与却未晋级可积累眷顾。满五格后优先获得行动资格，静止时保留进度。",
     "多人猜拳","只有一种或同时出现三种手势时重猜。胜者过多时由胜者继续争夺。",
-    "胜者不足时先锁定名额，其余人争夺剩余名额。同时晋级时再猜拳决定先后。"
+    "超时者本轮淘汰。胜者不足时其余人争夺空缺。同时晋级时再猜拳决定先后。"
    }:lesson==2?new[]{
     "移动与攻击","先点底栏，再点人物或头像攻击，点相邻平台移动。右键或 Esc 取消，共用 15 秒。",
     "只能移动到相邻地点。通常只能攻击同地点的敌人，部分角色有远程能力。",
@@ -116,26 +118,6 @@ namespace FateInHand.Play {
    };
    for(int i=0;i<6;i++)g.Label(149,236+53*i+(i>=3?16:0),982,51,lines[i],i%3==0?23:19,i%3==0?gold:white);
    Button(527,585,226,48,"进入选角",EnterSelection,true);
-  }
-  void Settings(){
-   string[] labels={"背景音乐","猜拳揭晓音效","战斗与阵容音效","最后五秒提示","开局镜头","开局战斗记录"};
-   int[] flags={1,2,16,32,4,8};
-   for(int i=0;i<labels.Length;i++){
-    int mask=flags[i],y=149+i*62;
-    bool negative=mask>=16;
-    bool enabled=((Preferences&mask)!=0)!=negative;
-    g.Box(221,y,838,56,panel);
-    g.Label(249,y,301,56,labels[i],20,white);
-    Button(704,y+7,149,42,i==4?"全景":"关闭",()=>Preferences=negative?Preferences|mask:Preferences&~mask,!enabled);
-    Button(870,y+7,149,42,i==4?"跟随":"开启",()=>{
-     Preferences=negative?Preferences&~mask:Preferences|mask;
-     if(mask==16)Emit("Chime");
-     if(mask==32)Emit("Tick");
-    },enabled);
-   }
-   g.Label(200,521,880,44,"声音设置立即生效，镜头与记录设置在下次开局时生效。",17,sub);
-   Button(300,584,236,48,"恢复默认",()=>Preferences=3);
-   Button(744,584,236,48,"完成",()=>screen=Front.Home,true);
   }
  }
 }

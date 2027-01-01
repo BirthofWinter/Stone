@@ -17,11 +17,19 @@ namespace FateInHand.Play {
     desired=game.d.Fighters[seat-1].HP.Empty?-1:(int)game.d.Fighters[seat-1].Place;
    }
    if(wide)desired=-1;
-   if(desired!=target){
+   int occupants=0;
+   if(desired>=0)foreach(var unit in game.d.Fighters)
+    if(!unit.HP.Empty&&(int)unit.Place==desired)occupants++;
+   bool close=occupants==1||occupants==2;
+   float goal=desired<0?(n==2?1.12f:1):close?2.95f:n==2?1.95f:2.08f;
+   if(desired!=target||tk!=goal){
     x0=x;z0=z;k0=zoom;began=now;target=desired;
     var p=target<0?new Pt(0,0,0):Sky.Island(target,n);
-    tx=p.x;tz=target<0?(n==4?110:68):p.z+35;tk=target<0?(n==2?1.12f:1):n==2?1.64f:1.86f;
+    tx=p.x;tz=target<0?(n==4?110:68):p.z+(close?-32:25);tk=goal;
    }
+   ContinuePan(now);
+  }
+  public void ContinuePan(long now){
    float f=Math.Min(1,Math.Max(0,(now-began)/460f));
    f=f*f*(3-2*f);
    x=x0+(tx-x0)*f;z=z0+(tz-z0)*f;zoom=k0+(tk-k0)*f;
@@ -30,3 +38,5 @@ namespace FateInHand.Play {
   public int Y(float height,float depth)=>360+(int)Math.Round((.6*(depth-z)-.8*height)*zoom);
  }
 }
+
+

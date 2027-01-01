@@ -38,14 +38,19 @@ class Smoke:Ink {
   Check(t.hand==Hand.Scissors,"preselection");
   void Tap(int x,int y){t.Paint(ink);t.Click(x,y);}
   int saved=t.Preferences;
-  Tap(1242,30);Tap(1100,135);Tap(1100,181);Tap(1100,225);Tap(1100,270);
+  void SettingsPass(){
+   t.PointAt(1242,30);t.Paint(ink);Check(t.GearVisible,"hover open");
+   Tap(1100,128);Tap(1100,170);Tap(1100,215);Tap(1100,257);
+   Tap(1240,418);Check(!t.records,"no log through panel");
+   t.PointAt(900,455);t.Paint(ink);Check(!t.GearVisible,"hover exit");
+  }
+  SettingsPass();
   Check(!t.music&&!t.battleAudio&&!t.revealSound&&!t.timerAudio,"shared settings");
-  Tap(640,536);Tap(640,400);Check(t.hand==Hand.Scissors&&t.Choosing,"settings prevent click-through");
-  Tap(1242,30);Tap(310,30);Check(t.Preferences!=saved,"persist on peek");
-  Tap(1242,30);Tap(1100,135);Tap(1100,181);Tap(1100,225);Tap(1100,270);
-  t.CancelAction();Tap(800,521);Check(t.Preferences==saved,"same field settings");
-  Tap(1242,30);Tap(1110,320);t.Paint(ink);
-  Console.WriteLine("PASS draw gear, shared switches, modal input, retained hand, return and cancel");
+  Check(t.hand==Hand.Scissors&&t.Choosing,"preserve hand");
+  Tap(310,30);Check(t.Preferences!=saved,"persist on peek");
+  SettingsPass();Tap(800,521);Check(t.Preferences==saved,"same field settings");
+  t.Paint(ink);
+  Console.WriteLine("PASS hover settings, shared switches, click isolation, retained hand and return");
   t.Click(642,398);t.Paint(ink);
   Check(t.hand==Hand.Rock,"change");
   t.Click(310,30);t.Paint(ink);
@@ -124,7 +129,12 @@ class Smoke:Ink {
   Check(!p[2].Read().Mine&&p[2].Read().Round==2,"timeout");
   Console.WriteLine("PASS same match P1-P4, privacy, immutable host, event cursor, stale/duplicate input, targets, queue, timeout");
  }
- static void Main(){try{Run();}catch(Exception e){Console.WriteLine(e.Message);Console.WriteLine(e.StackTrace);Environment.ExitCode=1;}} static void Run(){
+ static void Main(){try{
+   Sky.LoadMort(System.IO.File.ReadAllBytes("FateInHand/Assets/Resources/Mort.bytes"));
+   Sky.LoadMimic(System.IO.File.ReadAllBytes("FateInHand/Assets/Resources/Mimic.bytes"));
+   Sky.LoadAurien(System.IO.File.ReadAllBytes("FateInHand/Assets/Resources/Aurien.bytes"));
+   Sky.LoadIgnis(System.IO.File.ReadAllBytes("FateInHand/Assets/Resources/Ignis.bytes"));
+   Run();}catch(Exception e){Console.WriteLine(e.Message);Console.WriteLine(e.StackTrace);Environment.ExitCode=1;}} static void Run(){
   SeatTests();
   var playerTable=PlayerCheck.CreateTable();
   var check=new PlayerCheck(playerTable,Console.WriteLine);
@@ -154,7 +164,7 @@ class Smoke:Ink {
     t.Tick(Table.RevealMs+i*650);t.Paint(ink);
     var g=t.game;
     if(t.Playing)continue;
-    if(t.cam.zoom<.99 || t.cam.zoom>1.87)throw new Exception("lens");
+    if(t.cam.zoom<.99 || t.cam.zoom>2.951f||float.IsNaN(t.cam.zoom))throw new Exception("lens");
     if(t.Showing){
      if(!t.CanConfirm)continue;
      results++;

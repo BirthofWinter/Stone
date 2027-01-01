@@ -13,7 +13,7 @@ namespace FateInHand.Play {
  // One room, explicitly selected private interface, bounded frames and queues.
  internal sealed class LanLink:IDisposable {
   internal const int Port=5071;
-  const int Version=0x46490805;
+  const int Version=0x46490903;
   readonly IPAddress address;
   readonly Stopwatch clock=Stopwatch.StartNew();
   readonly object gate=new object();

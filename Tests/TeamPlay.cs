@@ -261,7 +261,7 @@ static class TeamPlay
         var rng=new Random();
         Console.WriteLine("命运在手  V0.4.4  ·  "+(teams?"2v2":"1v1")+"　每次操作 15 秒　Esc 退出");
         Console.WriteLine($"命运眷顾　连续 {Duel.StandardFavor} 个有效回合未晋级，下个有效回合优先分配名额。静止冻结进度。");
-        Console.WriteLine("本版试玩　弱化龙保留生命与上限，攻击 0.5　米米克首条生命 3　单挑电脑奥瑞恩异地优先沉默");
+        Console.WriteLine("本版试玩　弱化龙保留生命与上限，攻击 0.5　米米克首条生命 4　单挑电脑奥瑞恩异地优先沉默");
         Console.WriteLine("选择角色　1 伊格尼斯 · 变身　 2 奥瑞恩 · 沉默与牵引　 3 米米克 · 复制与复生　 4 莫尔特 · 下毒　 R 随机");
         var roster=new Hero[teams?4:2];
         for(int i=0;i<roster.Length;i++)
@@ -286,7 +286,7 @@ static class TeamPlay
         if(log!=null)
         {
             foreach(var f in d.Fighters)log.WriteLine($"P{f.Seat} 队伍 {f.Team} {Name(f.Hero)} 出生于 {f.Place}");
-            log.WriteLine($"V0.4.4　命运眷顾门槛 {d.FavorLimit}　弱化保留生命与上限，攻击 0.5　米米克初始生命 3");
+            log.WriteLine($"V0.9.3　命运眷顾门槛 {d.FavorLimit}　弱化保留生命与上限，攻击 0.5　米米克初始生命 4");
             d.BattleEvent+=log.WriteLine;
         }
         var hits=new System.Collections.Generic.List<string>();
