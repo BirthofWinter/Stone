@@ -51,7 +51,7 @@ namespace FateInHand.Play {
    Area(x,y+CardH,CardW,16,()=>{});
   }
   int Remaining(Move m){
-   var f=game.d.Me;
+   var f=VisibleMe;
    return m==Move.Silence?f.SilenceCD:m==Move.Copy?f.CopyCD:m==Move.Poison?f.PoisonCD:0;
   }
   int Blocked(Move m)=>m==Move.Silence&&roster.Length==2?3:2;

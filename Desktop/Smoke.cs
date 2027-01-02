@@ -13,8 +13,8 @@ class Smoke:Ink {
   if(x==997&&h==30&&y==499)lower=v;
  }
  static void HistoryOrderTests(){
-  var t=new Table();var ink=new Smoke();t.Begin();t.Tick(Table.RoundMs+1);
-  t.Tick(Table.RoundMs+401);t.Paint(ink);t.Click(310,30);
+  var t=new Table();var ink=new Smoke();t.Begin();t.Tick(Table.FirstRoundMs+1);
+  t.Tick(Table.FirstRoundMs+751);t.Paint(ink);t.Click(310,30);
   t.records=true;
   var log=t.game.log;log.Clear();
   for(int i=1;i<=14;i++)log.Add("事件 "+i);
@@ -32,9 +32,9 @@ class Smoke:Ink {
  static void Check(bool valid,string msg){if(!valid)throw new Exception(msg);}
  static void PanelTests(){
   var ink=new Smoke();
-  var t=new Table();t.Begin();t.Tick(Table.RoundMs);
-  t.Tick(Table.RoundMs+399);t.Paint(ink);t.Click(450,404);Check(t.hand==0,"opening");
-  t.Tick(Table.RoundMs+400);t.Paint(ink);t.Click(450,404);t.Paint(ink);
+  var t=new Table();t.Begin();t.Tick(Table.FirstRoundMs);
+  t.Tick(Table.FirstRoundMs+749);t.Paint(ink);t.Click(450,404);Check(t.hand==0,"opening");
+  t.Tick(Table.FirstRoundMs+750);t.Paint(ink);t.Click(450,404);t.Paint(ink);
   Check(t.hand==Hand.Scissors,"preselection");
   void Tap(int x,int y){t.Paint(ink);t.Click(x,y);}
   int saved=t.Preferences;
@@ -54,36 +54,36 @@ class Smoke:Ink {
   t.Click(642,398);t.Paint(ink);
   Check(t.hand==Hand.Rock,"change");
   t.Click(310,30);t.Paint(ink);
-  t.Tick(Table.RoundMs+850);t.Paint(ink);t.Click(800,521);t.Paint(ink);
+  t.Tick(Table.FirstRoundMs+1200);t.Paint(ink);t.Click(800,521);t.Paint(ink);
   Check(t.Choosing&&t.hand==Hand.Rock,"peek");
   t.Click(641,536);t.Paint(ink);
   Check(!t.Choosing&&t.TestDuel.Submitted(1)&&!t.Showing,"lock");
   t.Click(850,400);Check(t.hand==Hand.Rock,"locked change");
-  t.Tick(Table.RoundMs+1300);t.Paint(ink);Check(t.Showing,"all submitted");
+  t.Tick(Table.FirstRoundMs+1650);t.Paint(ink);Check(t.Showing,"all submitted");
   t.Click(640,535);Check(t.Showing,"premature close");
-  t.Tick(Table.RoundMs+2900);Check(t.CanConfirm,"flip");
-  t.Tick(Table.RoundMs+7900);Check(!t.Showing,"auto");
-  t=new Table();t.Begin();t.Tick(Table.RoundMs);t.Tick(Table.RoundMs+1400);t.Paint(ink);t.Click(641,404);
+  t.Tick(Table.FirstRoundMs+3700);Check(t.CanConfirm,"flip");
+  t.Tick(Table.FirstRoundMs+9700);Check(!t.Showing,"auto");
+  t=new Table();t.Begin();t.Tick(Table.FirstRoundMs);t.Tick(Table.FirstRoundMs+1750);t.Paint(ink);t.Click(641,404);
   t.Paint(ink);t.Click(1242,30);
-  t.Tick(Table.RoundMs+15399);Check(!t.Showing,"early timeout");
-  t.Tick(Table.RoundMs+15400);Check(t.draw.Hands[1]==Hand.Timeout,"unconfirmed timeout");
-  t.Tick(Table.RoundMs+17000);t.Paint(ink);t.Click(641,535);Check(!t.Showing&&t.TestDuel.Actor==2,"timeout award");
-  t=new Table();t.Begin();t.Tick(Table.RoundMs);t.Tick(Table.RoundMs+400);
+  t.Tick(Table.FirstRoundMs+15749);Check(!t.Showing,"early timeout");
+  t.Tick(Table.FirstRoundMs+15750);Check(t.draw.Hands[1]==Hand.Timeout,"unconfirmed timeout");
+  t.Tick(Table.FirstRoundMs+17800);t.Paint(ink);t.Click(641,535);Check(!t.Showing&&t.TestDuel.Actor==2,"timeout award");
+  t=new Table();t.Begin();t.Tick(Table.FirstRoundMs);t.Tick(Table.FirstRoundMs+750);
   var d=t.TestDuel;
   d.Submit(d.Window,2,Hand.Scissors,0);
   t.Paint(ink);t.Click(640,400);t.Paint(ink);t.Click(640,536);
-  t.Tick(Table.RoundMs+6900);t.Paint(ink);t.Click(640,536);
+  t.Tick(Table.FirstRoundMs+7250);t.Paint(ink);t.Click(640,536);
   Check(t.game.Mine&&!t.Showing,"award");
-  t.Tick(Table.RoundMs+21899);Check(t.game.Mine,"reading time charged");
-  t.Tick(Table.RoundMs+21900);Check(!t.game.Mine,"action time");
-  Console.WriteLine("PASS 400ms opening, change, lock, peek, timeout, 1600ms flip, auto-close, full 15s");
+  t.Tick(Table.FirstRoundMs+22249);Check(t.game.Mine,"reading time charged");
+  t.Tick(Table.FirstRoundMs+22250);Check(!t.game.Mine,"action time");
+  Console.WriteLine("PASS 750ms opening, change, lock, peek, timeout, 2050ms flip, auto-close, full 15s");
  }
  static void RecordTests(){
-  var t=new Table();var ink=new Smoke();t.Begin();t.Tick(Table.RoundMs);
-  long wall=Table.RoundMs;
+  var t=new Table();var ink=new Smoke();t.Begin();t.Tick(Table.FirstRoundMs);
+  long wall=Table.FirstRoundMs;
   var d=t.TestDuel;
   for(int i=0;i<125;i++){
-   wall+=400;t.Tick(wall);t.Paint(ink);
+   wall+=Table.OpenMs;t.Tick(wall);t.Paint(ink);
    if(i==0){
     t.Click(1240,419);t.Paint(ink);Check(t.records,"open while choosing");
    }
@@ -92,7 +92,7 @@ class Smoke:Ink {
    d.Submit(d.Window,2,Hand.Rock,0);
    t.Click(630,400);t.Paint(ink);t.Click(640,535);t.Paint(ink);
    Check(t.Showing&&t.records&&t.PublicCount==count,"hidden during flip");
-   wall+=1600;t.Tick(wall);t.Paint(ink);
+   wall+=Table.FlipMs;t.Tick(wall);t.Paint(ink);
    Check(t.CanConfirm&&t.PublicCount>count,"living confirms and log visible");
    t.Click(640,535);
   }

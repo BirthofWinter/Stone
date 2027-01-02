@@ -1,12 +1,12 @@
-﻿命运在手 · V0.9.16.6 Unity 工程
+﻿命运在手 · V0.9.16.14 Unity 工程
 
 完整解压后，在 Unity Hub 中添加本目录（包含 Assets、Packages、ProjectSettings）。
 使用 Unity 2022.3.52f1c1 打开，首次导入时请等待资源编译完成。
 在 Project 窗口双击 Assets/FateInHand/Skyborne.unity，再点击 Play。
 Windows 也可使用 Open-Unity.cmd，脚本会尝试查找本机编辑器。
 
-本版包含攻击前转向、连续吐息转向、奥瑞恩立体锁链和牵引优化。
-主菜单和游戏内显示 V0.9.16.6。保留原项目的版本字段，旧说明、局域网界面、
+本版包含开场传送音效和米米克空间吸收演出。
+主菜单和游戏内显示 V0.9.16.14。保留原项目的版本字段，旧说明、局域网界面、
 Unity 构建版本、验证脚本和输出目录中仍有 V0.9.3 标记。
 Windows 打包请安装 Windows Build Support（Mono），使用 Fate In Hand 菜单中的 Build Windows。
 构建输出位置为工程同级的 outputs/V0.9.3/UnityBuild。

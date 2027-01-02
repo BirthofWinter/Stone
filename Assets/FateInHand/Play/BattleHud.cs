@@ -73,7 +73,7 @@ namespace FateInHand.Play {
   int statusX,statusY,statusId;
   void DescribeBadge(PlayerInfo f,int id,int bx,int by){
    statusId=id;statusX=bx;statusY=by;
-   int round=InDrawPanel&&!Revealed?draw.Round:game.d.Round;
+   int round=Showing?draw.Round:Performing?presentedRound:game.d.Round;
    string name;
    switch(id){
     case 7:
@@ -126,19 +126,18 @@ namespace FateInHand.Play {
    g.Label(x+10,y+46,394,25,statusLine,15,white);
    g.Label(x+10,y+72,394,26,statusRule,14,pale);
   }
-  void HudCard(PlayerInfo f,Option op,int window,float? animated=null,bool danger=false){
+  void HudCard(PlayerInfo f,Option op,int window){
    int x=Side(f),y=Row(f),team=f.Team==1?blue:red;
    bool mine=f.Seat==game.Seat,lit=op!=null,hot=OnFighter(f);
    int rim=lit?(hot?gold:ember):mine?gold:brass;
    if(mine||lit)Frame(x-3,y-3,CardW+6,CardH+6,rim,inkBlack,2);
    Plate(x,y,CardW,CardH,rim);
    Artwork((int)f.Hero,x+7,y+7,78,87);
-   bool dead=animated.HasValue?animated.Value<=0:f.HP.Empty;
-   bool forming=dead&&animated.HasValue&&f.Hero==Hero.Mimic&&((beat!=null&&beat.kind==Fx.Rebirth&&beat.b==f.Seat-1)||sequence.Any(e=>e.kind==Fx.Rebirth&&e.b==f.Seat-1));
-   if(dead&&!forming)g.Box(x+7,y+7,78,87,0x232637);
+   bool dead=f.HP.Empty;
+   if(dead)g.Box(x+7,y+7,78,87,0x232637);
    g.Box(x+7,y+75,78,19,inkBlack);
-   g.Label(x+6,y+74,80,21,forming?"复生中":dead?"阵亡":"P"+f.Seat+" "+Names[(int)f.Hero],12,team);
-   Meter(x+7,y+95,animated??f.HealthFill,(animated.HasValue?danger:f.HP.Critical)?0xFFCA36:f.Team==1?0x228CE9:0xD93C37);
+   g.Label(x+6,y+74,80,21,dead?"阵亡":"P"+f.Seat+" "+Names[(int)f.Hero],12,team);
+   Meter(x+7,y+95,f.HealthFill,f.HP.Critical?0xFFCA36:f.Team==1?0x228CE9:0xD93C37);
    if(f.ReserveFill>0)Meter(x+7,y+105,f.ReserveFill,0x29C5AD);
    Gem(x+46,y+3,team);
    if(mine){Frame(x-3,y-4,28,26,gold,0x193C63,2);g.Label(x-3,y-4,28,26,"我",15,white);}
@@ -233,10 +232,10 @@ namespace FateInHand.Play {
    if(me.Has(Hero.Mimic))yield return Move.Copy;
    if(me.Has(Hero.Mort))yield return Move.Poison;
   }
-  int Slot(Move m)=>m==Move.Attack?0:m==Move.Travel?1:m==Move.Detox?9:4+Skills(game.d.Me).ToList().IndexOf(m);
+  int Slot(Move m)=>m==Move.Attack?0:m==Move.Travel?1:m==Move.Detox?9:4+Skills(VisibleMe).ToList().IndexOf(m);
   const int TrayX=174,TrayY=555,Pitch=65;
   void Tray(Actions a,int window){
-   var me=game.d.Me;
+   var me=VisibleMe;
    Plate(162,544,804,173);
    for(int j=0;j<3;j++){
     int x=477+j*66;
@@ -317,15 +316,7 @@ namespace FateInHand.Play {
    var d=game.d;
    Plate(374,7,532,46);g.Label(383,8,514,43,title,19,gold);
    Button(1006,13,122,36,LeaveText,Menu,false,16);
-   for(int i=0;i<d.Fighters.Count;i++){
-    var f=d.Fighters[i];bool danger=critical[i];
-    float ratio=before[i];
-    if(!RoundIntro&&!Holding&&i==beat.b&&progress>=Beat.Contact){
-     float next=beat.kind!=Fx.Rebirth&&sequence.Any(e=>e.kind==Fx.Rebirth&&e.b==i)?0:Fraction(f);
-     ratio+=(next-ratio)*Math.Min(1,(progress-Beat.Contact)*4);danger=f.HP.Critical;
-    }
-    HudCard(f,null,d.Window,RoundIntro?null:(float?)ratio,danger);
-   }
+   for(int i=0;i<d.Fighters.Count;i++)HudCard(VisibleFighter(i),null,d.Window);
    Tray(new Actions{items=new List<Option>()},d.Window);
    BattleLog();
   }

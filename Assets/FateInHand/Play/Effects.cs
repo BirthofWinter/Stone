@@ -11,6 +11,7 @@ namespace FateInHand.Play {
    moteCount=0;
    for(int i=0;i<sky.pawns.Count;i++){
     var p=sky.pawns[i];if(p==null)continue;
+    p.salute=p.bow=p.collapse=p.fallPitch=p.fallTurn=0;p.ringScale=1;
     p.clip=Sky.Motion.Idle;p.phase=0;p.clipWeight=1;
     p.x=to[i].x;p.y=to[i].y;p.z=to[i].z;p.sx=p.sy=p.sz=gone[i]?0:1;
    }
@@ -28,6 +29,33 @@ namespace FateInHand.Play {
     double a=tau*i/18+s*3.6;
     Dot(color,p.x+Cos(a)*radius,p.y+9+lift+Sin(3*a+s*5)*4,p.z+Sin(a)*radius,i%3==0?4:2,i%3==0?2.2f:1);
    }
+  }
+  void Fall(Sculpture body,Hero hero,Pt origin,float s){
+   body.ringScale=1-Ease((s-.26f)/.42f);
+   body.yaw=0;
+   float buckle=Ease(s/.31f);
+   float direction=origin.x>Sky.Island((int)places[beat.a],roster.Length).x?1:-1;
+   if(hero==Hero.Mimic){
+    // Stop the melt clip before its final dissolve. Only final death gets this pose.
+    body.gelReborn=false;body.clip=Sky.Motion.Melt;
+    body.phase=.63f*Ease(s/.87f);
+    if(!Sky.GelAnimated){body.sy=1-.79f*buckle;body.sx=body.sz=1+.44f*buckle;}
+    body.y+=2.8f*Ease(s/.72f);
+    return;
+   }
+   bool dragon=hero==Hero.Ignis;
+   body.clip=dragon?Sky.Motion.Defeat:Sky.Motion.Hit;
+   if(body.ragdoll==null){
+    bool adult=dragon&&game.d.Fighters[beat.a].Form==Form.Complete;
+    float impulse=0;
+    if(beat.impactSeat>=0){
+     var source=to[beat.impactSeat];
+     float dx=origin.x-source.x,dz=origin.z-source.z;
+     impulse=(dx*.8f+dz*.6f)/Math.Max(1,(float)Math.Sqrt(dx*dx+dz*dz));
+    }
+    body.ragdoll=new Ragdoll(body,origin,direction,impulse,dragon,adult);
+   }
+   body.ragdoll.Advance(body,s);
   }
   void Pose(float s){
    ResetPose();
@@ -48,7 +76,7 @@ namespace FateInHand.Play {
      float start=game.d.Fighters[a].Form==Form.Normal?.555f:.365f;
      actor.phase=swapped?Unit((s-start)/(1-start)):Unit(s/.31f);
     }
-    if(k==Fx.Death)actor.clip=Sky.Motion.Defeat;
+
    }
    bool slime=Sky.GelAnimated&&roster[a]==Hero.Mimic;
    if(k==Fx.Copy&&Sky.GelAnimated&&roster[b]==Hero.Mimic){
@@ -139,8 +167,9 @@ namespace FateInHand.Play {
     }
     return;
    }
-   if(k==Fx.Rebirth||k==Fx.Death){
-    bool revive=k==Fx.Rebirth;
+   if(k==Fx.Death){Fall(actor,roster[a],src,s);return;}
+   if(k==Fx.Rebirth){
+    bool revive=true;
     if(slime){
      actor.clip=revive?Sky.Motion.Rebirth:Sky.Motion.Melt;actor.phase=s;
      if(revive&&s>.345f&&s<.775f){
@@ -205,9 +234,9 @@ namespace FateInHand.Play {
      actor.sz=actor.sx=1/(float)Math.Sqrt(actor.sy);
     }
    }else{
-    if(k==Fx.Breath&&dragon){
-     // The projected jet tracks this frame's animated jaw in PaintLight.
-     return;
+    if(k==Fx.Breath){
+     if(slime){actor.clip=Sky.Motion.Absorb;actor.phase=s;}
+     return; // PaintLight owns the shared breath for both casters.
     }
     if(k==Fx.Bolt&&mage){
      // Release at the forward wrist snap. Lock the projectile source at release.
@@ -224,24 +253,23 @@ namespace FateInHand.Play {
      }
      Burst(dst,2,after);return;
     }
-    if(beat.failed&&k==Fx.Breath){dx+=dx<0?-44:44;dz-=28;}
-    int count=k==Fx.Breath?46:k==Fx.Copy?34:17;
+    int count=k==Fx.Copy?34:17;
     for(int j=0;j<count;j++){
-     float t=s/Beat.Contact-j*(k==Fx.Breath?.014f:.018f);
+     float t=s/Beat.Contact-j*.018f;
      if(t<0||t>1)continue;
      double theta=t*14+j*2.4;
-     float spread=k==Fx.Breath?6+t*21:k==Fx.Copy?18:4;
+     float spread=k==Fx.Copy?18:4;
      float h=k==Fx.Poison?Math.Min(83,len*.19f):k==Fx.Bolt?26:7;
-     float y=src.y+48+4*t*(1-t)*h+(beat.failed&&k==Fx.Breath?54*t:0);
-     int color=k==Fx.Breath?j%2:k==Fx.Poison?4:k==Fx.Copy?j%6:2;
-     float r=k==Fx.Breath?9+7*t:k==Fx.Copy?5:j==0?12:6-j*.27f;
+     float y=src.y+48+4*t*(1-t)*h;
+     int color=k==Fx.Poison?4:k==Fx.Copy?j%6:2;
+     float r=k==Fx.Copy?5:j==0?12:6-j*.27f;
      Dot(color,src.x+t*dx+Cos(theta)*spread,y+Sin(theta)*spread,src.z+t*dz+Sin(theta*.8)*spread,r,k==Fx.Poison?1.3f:1);
     }
    }
-   if(beat.failed){if(k!=Fx.Breath)Burst(dst,3,after,38);return;}
+   if(beat.failed){Burst(dst,3,after,38);return;}
    if(k==Fx.Copy){Orbit(dst,2,s,40,26*pulse);if(victim.clip!=Sky.Motion.Absorb)victim.sy=1+.16f*pulse;return;}
    if(k==Fx.Poison){Burst(dst,4,after);return;}
-   Burst(dst,k==Fx.Bolt?2:k==Fx.Breath?0:k==Fx.Blade?5:1,after);
+   Burst(dst,k==Fx.Bolt?2:k==Fx.Blade?5:1,after);
   }
  }
 }

@@ -9,6 +9,9 @@ public abstract class Ink {
  public virtual void Oval(int x,int y,int rx,int ry,int color,int line=0){}
  public virtual void Art(int x,int y,int w,int h,int a,int b,int sw,int sh){}
  public virtual void Home(){}
+ public virtual void BeginFade(float alpha){}
+ public virtual void EndFade(){}
+ public virtual void Wash(bool white,float opacity){}
  public virtual void Dim(){}
  public virtual void Sprite(int x,int y,int w,int h,int a,int b,int sw,int sh){}
  public abstract void Box(int x,int y,int w,int h,int color);
@@ -28,7 +31,9 @@ public partial class Table {
  readonly Pt[] from=new Pt[4],to=new Pt[4];
  void Place(int caster=0){
   int version=sky.revision;var old=sky.pawns.ToArray();
-  sky.Build(game,roster,caster);
+  int pending=0;
+  foreach(var next in sequence)if(next.kind==Fx.Death)pending|=1<<next.b;
+  sky.Build(game,roster,caster,pending);
   if(sky.revision==version)return;
   moved=now;
   for(int i=0;i<sky.pawns.Count;i++){
@@ -48,7 +53,8 @@ public partial class Table {
    p.y=b.y+((a.x==b.x&&a.z==b.z)?0:90*u*(1-u));
   }
  }
- int last=-1;
+ int last=-1,lastPage=-1;
+ long pageSince;
  long start,now;
  public Hand hand;
  public int select;
@@ -90,7 +96,13 @@ public partial class Table {
    ink.Box(392,y,496,31,0x392536);
    ink.Label(392,y,496,31,"P"+late+" 暂无响应，正在等待连接恢复…",16,0xFFE070);
   }
+  // Briefly soften hard cuts between menus and result screens. Never gate input.
+  int page=game==null?(Lineup?20:(int)screen):Ending?(Settling?23:22):21;
+  if(page!=lastPage){lastPage=page;pageSince=now;}
+  if(page!=21&&now-pageSince<440)ink.Wash(false,.34f*(1-Ease((now-pageSince)/440f)));
   PaintSettings();
+  float flash=RoarFlash;
+  if(flash!=0)ink.Wash(flash>0,Math.Abs(flash));
  }
  void PaintBody(Ink ink){
   hits.Clear();g=ink;
@@ -102,7 +114,7 @@ public partial class Table {
   }
   g.Box(0,0,1280,64,dark);
   g.Label(18,0,240,64,"命 运 在 手",29,gold);
-  if(game==null)g.Label(258,0,200,64,"FATE IN HAND   /   0.9.16.6",14,sub);
+  if(game==null)g.Label(258,0,200,64,"FATE IN HAND   /   0.9.16.14",14,sub);
 
   if(game==null){Setup();return;}
   if(Ending){PaintEnding();return;}
@@ -110,7 +122,7 @@ public partial class Table {
    g.Label(310,0,680,64,"第 "+draw.Round+" 回合    /    "+draw.Title,20,sub);
    DrawPanel();
    hover=null;
-   foreach(var f in Revealed?game.d.Fighters.ToArray():draw.BeforeRoll)HudCard(f,null,draw.Window);
+   for(int i=0;i<draw.BeforeRoll.Length;i++)HudCard(VisibleFighter(i),null,draw.Window);
    BattleLog();
    if(!Showing)Button(250,13,121,37,"查看战场",()=>peek=true,false,16);
    Button(1010,13,124,37,LeaveText,Menu,false,16);

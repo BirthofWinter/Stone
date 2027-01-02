@@ -13,6 +13,7 @@ namespace FateInHand.Play {
   internal bool GearVisible=>gear;
   internal int TrainingStep=>lessonStep;
   internal SeatState LessonState=>lessonFight?.d;
+  internal PlayerInfo CardAt(int i)=>VisibleFighter(i);
   internal string BadgeText=>statusTitle==null?"":statusTitle+statusLine+statusRule;
   internal int HoverX=>pointerX;internal int HoverY=>pointerY;
   internal string CheckHint()=>Plan().hint;
@@ -51,13 +52,13 @@ static class EffectTests {
   void Step(int ms){clock+=ms;t.Tick(clock);t.Paint(ink);}
   void Start(){
    t.Begin();var d=t.TestDuel;d.One.Place=d.Two.Place;d.One.HP=new Health(2,1);
-   t.SetupPreview();Step(Table.RoundMs);Step(400);events.Clear();
+   t.SetupPreview();Step(Table.FirstRoundMs);Step(Table.OpenMs);events.Clear();
   }
   void Fight(bool mine){
    Start();var d=t.TestDuel;
    d.Submit(d.Window,2,mine?Hand.Scissors:Hand.Rock,0);
    d.Submit(d.Window,1,mine?Hand.Rock:Hand.Scissors,0);
-   Step(0);Step(1600);t.Click(635,530);Step(0);
+   Step(0);Step(Table.FlipMs);t.Click(635,530);Step(0);
    Check(!t.Showing&&t.game.Mine==mine&&events.SequenceEqual(new[]{"Reveal"}),"uniform reveal");
    events.Clear();
   }
@@ -74,8 +75,8 @@ static class EffectTests {
   t.Preferences=3;Fight(false);
   var match=t.TestDuel;
   Check(match.Act(match.Window,2,Move.Attack,0,1),"bot strike");Step(0);
-  Step(t.beat.turnMs+420);Check(events.Count==0,"before impact");Step(40);Step(40);
-  Check(events.SequenceEqual(new[]{"Strike","Critical"}),"single critical cue");
+  Step(t.beat.turnMs+420);Check(events.SequenceEqual(new[]{"Scalpel"}),"blade windup before impact");Step(40);Step(40);
+  Check(events.SequenceEqual(new[]{"Scalpel","BladeHit","Critical"}),"single critical cue");
   t.Preferences=51;Check(!t.timerAudio&&!t.battleAudio&&t.music&&t.revealSound,"mute groups");
   Fight(false);match=t.TestDuel;match.Act(match.Window,2,Move.Attack,0,1);Step(0);Step(t.beat.turnMs+670);
   Check(events.Count==0,"muted impact");
@@ -198,7 +199,18 @@ static class EffectTests {
   Step(Table.RevealMs-1551);Check(t.game==null&&t.Lineup,"early start");
   Step(1);Check(t.RoundIntro&&!t.Lineup&&t.TestDuel.Fighters.Count==4,"team start");
   Check(!t.TestDuel.Fighters[2].Revived&&t.TestDuel.Fighters[3].Hero==Hero.Mort,"seat mapping");
-  Step(Table.RoundMs);Step(400);
+  Check(t.sky.pawns.All(a=>a.sx==0),"empty battlefield");
+  int gateSounds=0;
+  void CountGate(string id){if(id=="Arrival")gateSounds++;}
+  t.PlaySound+=CountGate;
+  Step(820);Save("ArenaOpen");
+  Check(gateSounds==0,"no teleport before rune");
+  Step(1390);Save("Arrival");
+  Check(t.sky.pawns.All(a=>a.sx>0&&a.sy>0)&&t.GameClock==0,"party in transit");
+  Step(2000);Save("Landed");
+  Check(gateSounds==1,"one shared teleport cue");t.PlaySound-=CountGate;
+  Check(t.sky.pawns.All(a=>a.sx==1&&a.ringScale==1)&&t.GameClock==0,"party arrived");
+  Step(Table.FirstRoundMs-4210);Step(Table.OpenMs);
   Check(t.Choosing&&t.TestDuel.Deadline-t.GameClock==15000,"full draw timer");
   t.Menu();Step(0);Click(500,24);Click(410,108);Check(t.select==0&&t.roster.Length==2,"random and resize");
   Console.WriteLine("PASS seat edits, forms, duplicates, return, skip, auto-start, full timer");
@@ -207,20 +219,20 @@ static class EffectTests {
   long wall=0;
   void Step(int ms){wall+=ms;t.Tick(wall);t.Paint(ink);}
   void Save(string id){capture?.Invoke(id);}
-  for(int k=0;k<3;k++){
-   bool team=k!=1;
-   t.roster=team?new[]{Hero.Aurien,Hero.Ignis,Hero.Mort,Hero.Aurien}:new[]{Hero.Ignis,Hero.Mort};
+  for(int k=0;k<4;k++){
+   bool team=k==0||k==2;
+   t.roster=team?new[]{Hero.Aurien,Hero.Ignis,Hero.Mort,Hero.Aurien}:new[]{Hero.Ignis,k==3?Hero.Mimic:Hero.Mort};
    t.Begin();var d=t.TestDuel;
    foreach(var f in d.Fighters){
     f.Place=f.Seat==1&&team?Location.C:Location.A;
     if(f.Team==(team?2:1))f.HP=new Health(1,1);
    }
    if(team){d.Two.Form=Form.Complete;d.Two.Power=new Health(2,1);}
-   t.SetupPreview();Step(Table.RoundMs);
+   t.SetupPreview();Step(Table.FirstRoundMs);
    void Vote(params Hand[] hands){
-    Step(400);
+    Step(Table.OpenMs);
     foreach(int id in d.Participants.ToArray())Check(d.Submit(d.Window,id,hands[id-1],t.GameClock),"end vote");
-    Step(0);Step(1600);t.Click(640,535);Step(0);
+    Step(0);Step(Table.FlipMs);t.Click(640,535);Step(0);
    }
    if(team)Vote(Hand.Rock,Hand.Rock,Hand.Scissors,Hand.Scissors);
    Vote(Hand.Scissors,Hand.Rock);
@@ -232,16 +244,20 @@ static class EffectTests {
    Check(t.Ending&&!t.Settling&&d.WinningTeam==(team?1:2),"team outcome");
    Check(t.MusicTrack==(team?"Victory":"Defeat")&&!t.LoopMusic,"outcome music");
    Check(t.CheckCounts(team),"score counts");
-   Step(1240);Save(new[]{"Victory","Defeat","SpectatorVictory"}[k]);
+   Step(1240);Save(new[]{"Victory","Defeat","SpectatorVictory","GelVictory"}[k]);
+   var victor=t.sky.pawns[1];
+   if(team)Check(victor.clip==Sky.Motion.Transform&&(k==2||t.sky.pawns[0].clip==Sky.Motion.Pull),"team victory motions");
+   else Check(t.cam.zoom>1.8f&&(k==3?victor.y>30:victor.salute>.35f),"solo celebration pose");
+   if(k==2)Check(t.sky.pawns[0]==null,"eliminated teammate hidden");
    Step(Table.CelebrationMs-1241);Check(!t.Settling,"early settlement");
    Step(1);Check(t.Settling,"settlement missing");
    Check(t.MusicTrack==(team?"Victory":"Defeat")&&!t.LoopMusic,"retain cue through settlement");
-   Save(new[]{"Summary","DuelSummary","SpectatorSummary"}[k]);
+   Save(new[]{"Summary","DuelSummary","SpectatorSummary","GelSummary"}[k]);
    if(k==0){
     t.Click(920,30);Step(0);Check(t.records,"history");Save("SummaryHistory");
     t.Click(1000,620);Step(0);
     Check(t.RoundIntro&&!t.Ending&&!t.records&&t.CheckClean(),"rematch reset");
-   }else if(k==1){
+   }else if(!team){
     t.Click(620,528);Check(t.game==null&&!t.Ending,"confirm");
    }else{
     Step(14999);Check(t.Settling,"premature exit");
@@ -254,6 +270,11 @@ static class EffectTests {
 
  static void Check(bool ok,string what){if(!ok)throw new Exception("Effects: "+what);}
  public static void Run(Table t,Ink ink,Action<string> capture=null){
+  int chainSounds=0;
+  void HearChain(string key){if(key=="ChainDrag")chainSounds++;}
+  t.PlaySound+=HearChain;
+  var spellCues=new System.Collections.Generic.List<string>();
+  void SpellCue(string id){if(id=="Singularity"||id.StartsWith("Vortex"))spellCues.Add(id);}
   long now=0;
   void Paint(){t.Tick(now);t.Paint(ink);}
   void Advance(int ms){now+=ms;Paint();}
@@ -262,7 +283,7 @@ static class EffectTests {
    void Require(LightShape shape){Check(light.shapes.Contains(shape),id+" missing "+shape);}
    if(id=="Rebirth"){Require(LightShape.Drop);Require(LightShape.Rune);}
    if(id=="MistPoisonTouch"||id=="MistPoison")Require(LightShape.Fog);
-   if(id=="Breath"&&Sky.IgnisAnimated)Require(LightShape.Flame);
+   if(id=="Breath"||id=="GelBreath"){Require(LightShape.Flame);Require(LightShape.Cinder);}
    if(id=="Miss")Check(!light.shapes.Contains(LightShape.Ring),"no blast on miss");
    if(id=="Silence"||id=="SilenceLock"||id=="SilenceStart")Check(t.links.Count>0,"chain mesh");
    if(id=="StatusFreeze")Require(LightShape.Link);
@@ -276,7 +297,7 @@ static class EffectTests {
     Check(shell.burn>0&&shell.burn<291&&t.magic[7].points.Count>0,"burn and sparks");
    }
    if(id.EndsWith("Cinders"))Check(t.magic[17].points.Count+t.magic[18].points.Count==0&&t.magic[9].points.Count>0,"only sparks remain");
-   if(id=="Pull"){Check(t.magic[19].uv.Count>3500,"orbital mesh");Require(LightShape.Star);Require(LightShape.Lens);
+   if(id=="Pull"){Check(t.PullFocus&&t.shock>.25f,"pull peak");Check(t.magic[19].uv.Count>3500,"orbital mesh");Require(LightShape.Star);Require(LightShape.Lens);
     var disk=t.magic[19].points;
     var rim=disk.Take(112).Select(p=>.6f*p.y+.8f*p.z);
     Check(rim.Max()-rim.Min()>Sky.Radius(t.roster.Length)*1.8f,"disk depth");
@@ -291,7 +312,9 @@ static class EffectTests {
    int w=d.Window;
    foreach(int seat in seats)Check(d.Submit(w,seat,hands[seat-1],d.Deadline-15000),"submit");
    Paint();t.Shortcut('\r');Check(t.Showing,"no skipping flip");
-   Advance(1650);Check(t.CanConfirm,"confirmation");
+   Advance(Table.FlipMs);Check(t.CanConfirm,"confirmation");
+   if(t.draw.Source!=0)for(int j=0;j<t.roster.Length;j++)
+    Check(t.CardAt(j)==t.draw.BeforeRoll[j],"skill reveal uses pre-effect cards");
    t.PointAt(1242,30);t.Shortcut('\r');Check(t.Showing,"hover blocks result confirmation");
    t.PointAt(-1,-1);t.Shortcut('\r');Paint();Check(!t.Showing,"Enter confirms result");
   }
@@ -310,11 +333,11 @@ static class EffectTests {
    }
    t.SetupPreview();
    Check(t.RoundIntro&&!t.Choosing,"intro");
-   Advance(Table.RoundMs-1);Check(t.RoundIntro&&t.GameClock==0,"intro timer");
+   Advance(Table.FirstRoundMs-1);Check(t.RoundIntro&&t.GameClock==0,"intro timer");
    Advance(1);Check(!t.RoundIntro&&t.GameClock==0,"opening timer");
-   Advance(400);
+   Advance(Table.OpenMs);
    Resolve(Hand.Rock,Hand.Rock,Hand.Scissors,Hand.Scissors);
-   Advance(400);Resolve(Hand.Rock,Hand.Scissors);
+   Advance(Table.OpenMs);Resolve(Hand.Rock,Hand.Scissors);
    Check(t.game.Mine,"P1 action");
   }
   void Preview(Move move,int target,string id,string expected,bool execute=false){
@@ -340,6 +363,12 @@ static class EffectTests {
   }
   void Expect(Fx fx,int at,string name){
    Check(t.Playing&&t.beat.kind==fx,"expected "+name);
+   if(fx==Fx.Transform||fx==Fx.Pull){
+    var form=t.TestDuel.One.Form;
+    string wanted=fx==Fx.Pull?"Singularity":form==Form.Complete?"VortexGold":form==Form.Normal?"VortexNormal":"VortexWeak";
+    Check(spellCues.Count==1&&spellCues[0]==wanted,"spell sound "+wanted+" got "+string.Join(",",spellCues)+" enabled "+t.battleAudio+" at "+name);
+    spellCues.Clear();
+   }
    int duration=t.beat.time,w=t.TestDuel.Window;
    if(fx==Fx.Transform||fx==Fx.Pull){
     float prev=0;
@@ -351,6 +380,7 @@ static class EffectTests {
     Check(prev==1,"motion reaches end");
    }
    if(fx==Fx.Transform){
+    if(t.TestDuel.One.Form==Form.Complete)Check(t.beat.time==8100&&Math.Abs(t.beat.PhaseMs(.46f)-4101)<=1,"extended roar only");
     int first=t.beat.PhaseMs(.06f);at=t.beat.PhaseMs(.14f);
     Advance(first);Save(name+"Ignite");Advance(at-first);
    }else if(fx==Fx.Silence||fx==Fx.Pull){
@@ -418,10 +448,33 @@ static class EffectTests {
     Advance(t.beat.PhaseMs(.38f)-at);at=t.beat.PhaseMs(.38f);Save(name+"Unwind");
     Advance(t.beat.PhaseMs(.42f)-at);at=t.beat.PhaseMs(.42f);Save(name+"Fade");
     Advance(t.beat.PhaseMs(.46f)-at);at=t.beat.PhaseMs(.46f);Save(name+"Cinders");
+    bool full=t.TestDuel.One.Form==Form.Complete;
+    Check(full?t.RoarFlash<0:t.RoarFlash==0,"dark impact frame");
+    Advance(70);at+=70;
+    Check(full?t.RoarFlash>0:t.RoarFlash==0,"light impact frame");
     Advance(t.beat.PhaseMs(.60f)-at);at=t.beat.PhaseMs(.60f);Save(name+"Roar");
     Check((t.shock>0)==(t.TestDuel.One.Form==Form.Complete),"roar shock");
    }
-   Advance(duration-at);
+   if(fx==Fx.Copy){
+    Advance(duration/2-at);at=duration/2;Save("CopyPeak");
+    var skin=t.magic[27];
+    Check(t.Suction>.95f&&skin.Visible&&skin.uv.Count==skin.points.Count&&skin.indices.All(i=>i>=0&&i<skin.points.Count),"spatial absorption");
+    Advance(duration*4/5-at);at=duration*4/5;Save("CopyIn");
+   }
+   int cardIndex=t.beat.b;
+   Advance(duration-at-1);
+   var pending=t.CardAt(cardIndex);
+   if(fx==Fx.Poison)Check(!pending.Poisoned&&t.game.d.Fighters[cardIndex].Poisoned,"poison stays pending");
+   if(fx==Fx.Silence)Check(chainSounds==1&&!pending.Frozen&&!pending.Marked,"single chain cue and pending badge");
+   if(fx==Fx.Rebirth)Check(!pending.Revived&&pending.ReserveFill>0,"reserve until rebirth ends");
+   if(fx==Fx.Transform)Check(pending.Form==Form.Initial,"form badge stays pending");
+   Advance(1);
+   var published=t.CardAt(cardIndex);
+   if(fx==Fx.Copy)Check(t.Suction==0&&!t.magic[27].Visible,"rift removed");
+   if(fx==Fx.Silence)Check(published.Marked||published.Frozen,"chain badge after lock");
+   if(fx==Fx.Poison)Check(published.Poisoned,"poison badge after shatter");
+   if(fx==Fx.Rebirth)Check(published.Revived&&published.ReserveFill==0,"rebirth published");
+   if(fx==Fx.Pull)Check(t.shock==0&&!t.PullFocus,"pull focus cleanup");
    if(fx==Fx.Pull)Check(!t.magic[3].Visible&&!t.magic[20].Visible&&!t.magic[21].Visible,"pull cleared");
    if(fx==Fx.Transform)Check(t.shock==0&&t.magic[9].points.Count==0,"morph cleanup");
   }
@@ -434,9 +487,9 @@ static class EffectTests {
   }
   t.roster=Enumerable.Repeat(Hero.Ignis,4).ToArray();t.Begin();
   foreach(var f in t.TestDuel.Fighters){f.Place=Location.A;f.Form=Form.Complete;}
-  t.SetupPreview();Advance(Table.RoundMs);Advance(400);
+  t.SetupPreview();Advance(Table.FirstRoundMs);Advance(Table.OpenMs);
   Resolve(Hand.Rock,Hand.Rock,Hand.Scissors,Hand.Scissors);
-  Advance(400);Resolve(Hand.Rock,Hand.Scissors);Advance(500);Save("FourDragons");
+  Advance(Table.OpenMs);Resolve(Hand.Rock,Hand.Scissors);Advance(500);Save("FourDragons");
   Check(t.sky.pawns.Count==4&&t.sky.pawns.All(a=>a.faces.Values.All(g=>g.Count<65535)&&a.faces.Values.Sum(g=>g.Count)<451000),"four dragons mesh budget");
   t.cam.mode=0;Advance(1);Advance(480);Save("FourDragonsClose");
   t.Shortcut('A');Paint();
@@ -550,15 +603,16 @@ static class EffectTests {
   Console.WriteLine("PASS model and portrait attack, ally rejection, cancel, switch, timer, destination, pull, detox and HP");
   // Last action in a duel must show the finished model before the round banner.
   t.roster=new[]{Hero.Ignis,Hero.Mort};
-  t.Begin();Advance(Table.RoundMs);Advance(400);
+  t.Begin();Advance(Table.FirstRoundMs);Advance(Table.OpenMs);
   Resolve(Hand.Rock,Hand.Scissors);
   Save("DuelArena");
+  t.PlaySound+=SpellCue;
   Act(Move.Transform);
-  for(int i=0;i<2;i++){Advance(400);Resolve(Hand.Rock,Hand.Scissors);}
+  for(int i=0;i<2;i++){Advance(Table.OpenMs);Resolve(Hand.Rock,Hand.Scissors);}
   Expect(Fx.Transform,600,"DuelTransform");
   Hold("DuelTransform");
   Check(t.RoundIntro&&t.TestDuel.Round==2&&t.draw==null,"duel transition");
-  Advance(750);Save("DuelRound");Advance(750);Advance(400);
+  Advance(Table.RoundMs/2);Save("DuelRound");Advance(Table.RoundMs/2);Advance(Table.OpenMs);
   Check(t.Choosing&&t.TestDuel.Deadline-t.GameClock==15000,"duel decision");
   t.Shortcut('\r');Check(t.Choosing&&t.hand==0,"enter without selection");
   t.Shortcut('Q');Paint();Check(t.hand==Hand.Scissors&&t.Choosing,"select scissors");
@@ -571,7 +625,7 @@ static class EffectTests {
   t.Shortcut('\r');Paint();Check(!t.Choosing,"lock key");
   t.Shortcut('Q');t.Shortcut('\r');Check(t.hand==Hand.Paper,"locked remains paper");
   Console.WriteLine("PASS draw keyboard change, settings, peek, explicit confirmation and lock");
-  Console.WriteLine("PASS duel transform -> 2000ms hold -> 1500ms round -> 400ms opening -> 15000ms choice");
+  Console.WriteLine("PASS duel transform -> 2000ms hold -> 2100ms round -> 750ms opening -> 15000ms choice");
   if(Sky.IgnisAnimated){
    foreach(var form in new[]{Form.Weak,Form.Normal}){
     Begin(Hero.Ignis);t.TestDuel.One.Form=form;t.SetupPreview();Act(Move.Attack,3);
@@ -583,7 +637,7 @@ static class EffectTests {
   for(int wins=0;wins<2;wins++){
    Begin(Hero.Ignis);Act(Move.Transform,3);
    for(int i=0;i<2;i++){
-    Advance(400);var other=i<wins?Hand.Scissors:Hand.Paper;Resolve(Hand.Rock,0,other,other);
+    Advance(Table.OpenMs);var other=i<wins?Hand.Scissors:Hand.Paper;Resolve(Hand.Rock,0,other,other);
    }
    string form=wins==0?"Weak":"Normal";
    Expect(Fx.Transform,400,form);Hold(form);
@@ -604,14 +658,14 @@ static class EffectTests {
   Begin(Hero.Mort,false,true);
   Preview(Move.Travel,0,"PlanMove","移动");
   Preview(Move.Poison,4,"PlanNear","直接中毒");
-  t.records=true;Paint();Preview(Move.Poison,3,"PlanPoison","异地判定",true);t.records=false;Advance(400);Resolve(Hand.Rock,0,Hand.Scissors);
+  t.records=true;Paint();Preview(Move.Poison,3,"PlanPoison","异地判定",true);t.records=false;Advance(Table.OpenMs);Resolve(Hand.Rock,0,Hand.Scissors);
   Expect(Fx.Poison,410,"Poison");Hold("Poison");
   foreach(var hero in new[]{Hero.Ignis,Hero.Aurien,Hero.Mimic}){
    Begin(hero);
    if(hero==Hero.Mimic)Preview(Move.Copy,2,"PlanCopy","队友");
    if(hero==Hero.Ignis)Preview(Move.Transform,0,"PlanTransform","两名敌人");
    Act(hero==Hero.Ignis?Move.Transform:hero==Hero.Aurien?Move.Silence:Move.Copy,3);
-   for(int i=0;i<2;i++){Advance(400);Resolve(Hand.Rock,0,Hand.Scissors,Hand.Scissors);}
+   for(int i=0;i<2;i++){Advance(Table.OpenMs);Resolve(Hand.Rock,0,Hand.Scissors,Hand.Scissors);}
    var fx=hero==Hero.Ignis?Fx.Transform:hero==Hero.Aurien?Fx.Silence:Fx.Copy;
    int rev=t.sky.revision;
    Expect(fx,570,fx.ToString());
@@ -620,7 +674,7 @@ static class EffectTests {
    var d=t.TestDuel;
    Check(d.Act(d.Window,2,Move.End,t.GameClock),"end second action");Paint();
    Check(t.RoundIntro&&d.Round==2&&t.draw==null,"second intro");
-   Advance(750);Save("RoundTwo");Advance(750);
+   Advance(Table.RoundMs/2);Save("RoundTwo");Advance(Table.RoundMs/2);
    Check(t.draw!=null&&!t.RoundIntro&&d.Deadline-t.GameClock==15000,"round timer");
   }
   foreach(var hero in new[]{Hero.Ignis,Hero.Aurien,Hero.Mimic,Hero.Mort}){
@@ -628,6 +682,34 @@ static class EffectTests {
    var fx=new[]{Fx.Claw,Fx.Bolt,Fx.Bounce,Fx.Blade}[(int)hero];
    Expect(fx,565,fx.ToString());Check(!t.Playing,"ordinary attack pacing");
   }
+  Begin(Hero.Mimic,false,true,Hero.Mort);
+  var distant=t.TestDuel;
+  distant.One.Place=Location.C;
+  distant.Two.Place=Location.A;
+  distant.Fighters[3].Place=Location.D;
+  t.SetupPreview();
+  Act(Move.Copy,3);
+  for(int i=0;i<2;i++){Advance(Table.OpenMs);Resolve(Hand.Rock,0,Hand.Scissors);}
+  Check(t.beat.kind==Fx.Copy,"remote copy");
+  Advance(680);Save("RiftOpen");Advance(740);Save("RiftPeak");
+  Check(t.Suction>.95f&&Math.Abs(t.RiftSink.x-t.RiftSource.x)>500,"remote contraction");
+  Advance(640);Save("RiftClose");Advance(640);
+  Check(t.Suction==0&&t.Holding,"remote release");
+  Hold("Rift");
+  t.PlaySound-=SpellCue;t.PlaySound-=HearChain;
+  Begin(Hero.Mimic,true);
+  Act(Move.Attack,3);
+  Advance(t.beat.PhaseMs(.49f));
+  Check(t.beat.kind==Fx.Breath,"copied breath");
+  Save("GelBreath");
+  Check(!t.CardAt(2).Revived&&t.CardAt(3).HealthFill==1,"later targets hidden");
+  Advance(t.beat.time-t.beat.PhaseMs(.49f));
+  Check(t.beat.kind==Fx.Rebirth&&!t.CardAt(2).Revived,"pending revive");
+  Advance(t.beat.time);
+  Check(t.CardAt(2).Revived&&t.CardAt(3).HealthFill==1,"publish only resolved target");
+  Advance(t.beat.time);
+  Check(t.CardAt(3).HealthFill<1,"second hit published");
+  Console.WriteLine("PASS chain cue, delayed cards, shared Mimic breath and sequenced targets");
   Begin(Hero.Mort);t.TestDuel.One.PoisonSource=3;t.TestDuel.One.PoisonRound=0;t.TestDuel.One.HP=new Health(1,1);Paint();
   Preview(Move.Detox,0,"PlanDetox","阵亡");
   t.CheckAction(t.game.Options().First(v=>v.move==Move.Detox),false);
@@ -642,11 +724,12 @@ static class EffectTests {
    Check(secondLife.TryRevive(),"reserve");t.SetupPreview();Act(Move.Attack,3);
    Advance(550+t.beat.turnMs);Check(t.sky.pawns[2].clip==Sky.Motion.Hit,"Mimic hit");Save("GelHit");
    Advance(290);Advance(880);Check(t.sky.pawns[2].clip==Sky.Motion.Melt,"Mimic death");Save("Melt");
-   Advance(720);Check(t.sky.pawns[2]==null,"Mimic removed");
+   Advance(719);Check(!t.CardAt(2).HP.Empty,"no early death badge");
+   Advance(1);Check(t.sky.pawns[2]==null&&t.CardAt(2).HP.Empty,"Mimic removed");
    Console.WriteLine("PASS Mimic travel, strike, absorb, hit, rebirth and death");
   }
   Begin(Hero.Ignis,true,true);
-  Act(Move.Attack,3);Advance(400);Resolve(Hand.Scissors,0,Hand.Rock);
+  Act(Move.Attack,3);Advance(Table.OpenMs);Resolve(Hand.Scissors,0,Hand.Rock);
   Check(t.beat!=null&&t.beat.kind==Fx.Breath&&t.beat.failed,"miss before second breath");
   Advance(625+t.beat.turnMs);Check(t.sky.pawns[2].clip==Sky.Motion.Idle,"no hit on miss");Save("Miss");
   Advance(315);Check(t.beat!=null&&!t.beat.failed&&t.beat.b==3,"second breath target");
@@ -659,7 +742,7 @@ static class EffectTests {
    Begin(attacker,opponent:defender);
    t.cam.mode=0;Advance(1);Advance(480);
    int strikes=0;
-   void CountStrike(string cue){if(cue=="Strike")strikes++;}
+   void CountStrike(string cue){if(cue==(attacker==Hero.Mort?"BladeHit":attacker==Hero.Mimic?"GelHit":"Strike"))strikes++;}
    t.PlaySound+=CountStrike;
    Act(Move.Attack,3);
    var source=t.sky.pawns[0];var defendingPawn=t.sky.pawns[2];
@@ -693,19 +776,53 @@ static class EffectTests {
    t.PlaySound-=CountStrike;
   }
   Console.WriteLine("PASS 16 attacker/defender pairs: contact, audio, recoil, pose and recovery");
+  foreach(var victim in pairHeroes)
+  foreach(var form in victim==Hero.Ignis?new[]{Form.Initial,Form.Weak,Form.Normal,Form.Complete}:new[]{Form.Initial}){
+   Begin(Hero.Aurien,opponent:victim);
+   Check(t.sky.fallen.All(p=>p==null),"no fallen on restart");
+   var d=t.TestDuel;
+   var doomed=d.Fighters[2];doomed.Form=form;doomed.HP=new Health(1,1);
+   if(victim==Hero.Mimic){doomed.HP=new Health(0,1);Check(doomed.TryRevive(),"reserve before final hit");}
+   t.SetupPreview();
+   t.cam.mode=0;Advance(1);Advance(480);
+   Act(Move.Attack,3);Advance(t.beat.time);
+   Check(t.beat.kind==Fx.Death&&t.sky.pawns[2]!=null,"death follows lethal hit");
+   var fallen=t.sky.pawns[2];var marker=fallen.marker;
+   if(victim==Hero.Mort&&capture!=null){
+    for(int i=0;i<17;i++){Save("Limp"+i);Advance(60);}
+   }else Advance(1020);
+   Check(fallen.sx>.5f&&fallen.ringScale<.1f,"fall without vanishing");
+   if(victim==Hero.Mort&&capture!=null){
+    for(int i=17;i<26;i++){Save("Limp"+i);Advance(60);}
+    Advance(40);
+   }else Advance(580);
+   Check(t.sky.fallen[2]==fallen&&t.sky.parts.Contains(fallen)&&t.sky.pawns[2]==null,"preserve body only");
+   Check(fallen.marker==null&&!t.sky.parts.Contains(marker),"remove ring");
+   if(victim!=Hero.Mimic){
+    var rag=fallen.ragdoll;
+    Check(fallen.collapse==1&&rag!=null&&rag.Steps==192&&rag.Contacts>0&&rag.MaxSwing>.02f,"simulated skeleton retained");
+    Console.WriteLine($"Ragdoll {victim} {form} contacts {rag.Contacts} swing {rag.MaxSwing}");
+   }
+   float x=fallen.x,z=fallen.z;
+   Save("Fallen"+victim+(form==Form.Initial?"":form.ToString()));
+   Check(d.Act(d.Window,2,Move.End,t.GameClock),"end for next round");Paint();
+   Check(t.sky.parts.Contains(fallen)&&fallen.x==x&&fallen.z==z,"retain fallen pose across rounds");
+  }
+  Begin(Hero.Aurien);
+  var favorDuel=t.TestDuel;
+  Act(Move.End);
+  favorDuel.One.Fortune=5;
+  Check(favorDuel.Act(favorDuel.Window,2,Move.End,t.GameClock),"force favor");
+  Paint();Check(t.RoundIntro,"round banner before favor");
+  Advance(Table.RoundMs);
+  Check(t.FavorIntro&&t.draw==null,"guaranteed seat before roll");
+  long frozenClock=t.GameClock;
+  Advance(735);Save("FavorGather");Advance(530);Save("FavorStar");
+  Advance(Table.FavorMs-1266);
+  Check(t.FavorIntro&&t.GameClock==frozenClock,"favor pauses timer");
+  Advance(1);Check(!t.FavorIntro&&t.draw!=null&&t.TestDuel.Deadline-t.GameClock==15000,"full clock after favor");
+  Console.WriteLine("PASS fallen bodies, ring removal, reset and pre-roll favor clock");
   Console.WriteLine("PASS hover, queue, travel, poison range, detox warning, ally copy and click-through");
   Console.WriteLine("PASS four attacks, transform, silence, pull, copy, ranged poison, breath-revive-breath, full next timer");
  }
 }
-
-
-
-
-
-
-
-
-
-
-
-

@@ -20,33 +20,102 @@ namespace FateInHand.Play {
    Ending=true;finishAt=now;hits.Clear();cam.mode=-1;
 
    Place();moved=now-1000;ResetPose();
+   victoryCamera=new Pt(cam.x,cam.zoom,cam.z);
+   foreach(var actor in sky.pawns)if(actor!=null)actor.yaw=0;
   }
   void TickEnding(){
    if(!Settling&&now-finishAt>=CelebrationMs){
-    Settling=true;finishAt=now;hits.Clear();ResetPose();
+    Settling=true;finishAt=now;hits.Clear();ResetPose();cam.Reset(roster.Length);
+    foreach(var actor in sky.pawns)if(actor!=null)actor.yaw=0;
    }
    if(Settling){
     if(now-finishAt>=SettlementMs){hits.Clear();ReturnToRoom();}
     return;
    }
-   cam.Tick(game,now,true);
    ResetPose();
    float elapsed=(now-finishAt)*.001f;
+   float left=float.MaxValue,right=float.MinValue,front=float.MaxValue,back=float.MinValue;
+   int count=0;
    foreach(var f in game.d.Fighters){
     if(f.HP.Empty||f.Team!=game.d.WinningTeam)continue;
     int i=f.Seat-1;
     var pawn=sky.pawns[i];if(pawn==null)continue;
     Pt c=to[i];
-    float t=Math.Max(0,elapsed-.14f*i);
-    float u=t%.92f/.92f;
-    float lift=t<2.76f?4*u*(1-u):0;
-    pawn.y=c.y+lift*24;
-    pawn.sx=pawn.sz=1-.055f*lift;pawn.sy=1+.11f*lift;
-    for(int j=0;j<19;j++){
-     float s=(elapsed*.54f+j*.38197f)%1;
-     float a=j*2.4f+elapsed*.85f;
-     float radius=40+15*Sin(s*3.14);
-     Dot(j%3==0?5:1,c.x+radius*Cos(a),c.y+6+105*s,c.z+radius*Sin(a),3.6f*Sin(s*Math.PI),1.8f);
+    left=Math.Min(left,c.x);right=Math.Max(right,c.x);
+    front=Math.Min(front,c.z);back=Math.Max(back,c.z);
+    float t=Math.Max(0,elapsed-.19f*count++);
+    float face=Window(t,0,.75f,4.46f,5.36f);
+    pawn.yaw=-pawn.bindYaw*face;
+    switch(roster[i]){
+     case Hero.Ignis:
+      // Draw back, unfurl, hold the crest of the roar, then fold the wings.
+      bool adult=f.Form==Form.Complete,egg=f.Form==Form.Weak;
+      pawn.clip=Sky.Motion.Transform;
+      pawn.phase=.48f*Ease((t-.26f)/1.32f)+.52f*Ease((t-2.29f)/2.37f);
+      pawn.clipWeight=Window(t,.08f,.71f,3.7f,4.93f);
+      pawn.yaw+=face*(egg?.29f*Sin(5*t):.18f*Sin(1.7*t));
+      if(!adult) pawn.y+=(egg?10:17)*Sin(Math.PI*Unit((t-.94f)/.83f));
+      break;
+     case Hero.Aurien:
+      pawn.clip=Sky.Motion.Pull;
+      pawn.phase=.45f*Ease((t-.22f)/1.55f)+.55f*Ease((t-2.48f)/2.12f);
+      pawn.clipWeight=Window(t,.1f,.82f,3.39f,4.78f);
+      pawn.y+=12*Window(t,.61f,1.94f,2.68f,4.17f);
+      pawn.yaw+=face*.24f*Sin(t*1.8);
+      break;
+     case Hero.Mimic:
+      // Two jumps of different heights, a full airborne turn and damped recovery.
+      float a=Unit((t-.57f)/1.14f),b=Unit((t-2.11f)/.69f);
+      float flight=4*a*(1-a),hop=4*b*(1-b);
+      float squash=Window(t,.13f,.46f,.49f,.68f)+Window(t,1.59f,1.76f,1.83f,2.16f);
+      float settle=Math.Max(0,t-2.8f);
+      pawn.y+=50*flight+24*hop;
+      pawn.sy=1+.27f*flight+.14f*hop-.31f*squash-.22f*Sin(15*settle)*(float)Math.Exp(-3*settle);
+      pawn.sx=pawn.sz=1/(float)Math.Sqrt(pawn.sy);
+      pawn.yaw+=(float)tau*(Ease(a)-(a==1?1:0))+.23f*Sin(t*5)*face;
+      break;
+     case Hero.Mort:
+      pawn.salute=.41f*Window(t,.31f,1.46f,2.09f,3.46f)-.14f*Window(t,3,3.67f,3.8f,4.81f);
+      pawn.bow=-.21f*Window(t,.6f,1.44f,1.97f,2.56f)+.38f*Window(t,2.48f,3.24f,3.65f,4.59f);
+      pawn.yaw-=.21f*Window(t,.26f,1.25f,1.96f,3.28f);
+      break;
+    }
+   }
+   if(count==0)return;
+   float zoom=Math.Min(2.22f,Math.Min(1000/(right-left+195),369/(.6f*(back-front)+151)));
+   float pan=Ease(elapsed/1.08f);
+   cam.x=victoryCamera.x+((right+left)*.5f-victoryCamera.x)*pan;
+   cam.z=victoryCamera.z+((front+back)*.5f-82-victoryCamera.z)*pan;
+   cam.zoom=victoryCamera.y+(zoom-victoryCamera.y)*pan;
+  }
+  Pt victoryCamera;
+  void VictoryLights(){
+   int index=0;
+   foreach(var f in game.d.Fighters){
+    if(f.HP.Empty||f.Team!=game.d.WinningTeam)continue;
+    int i=f.Seat-1;
+    var pawn=sky.pawns[i];if(pawn==null)continue;
+    float t=(now-finishAt)*.001f-.19f*index++;
+    float life=Window(t,.25f,1.12f,3.44f,5.07f);
+    if(life<=0)continue;
+    var p=new Pt(pawn.x,pawn.y+8,pawn.z);
+    bool mage=roster[i]==Hero.Aurien,gel=roster[i]==Hero.Mimic;
+    int tint=mage?3:gel?6:roster[i]==Hero.Mort?4:0;
+    var tip=mage?Sky.StaffTip(pawn):Offset(p,0,gel?24:53,0);
+    void Light(Pt q,LightShape shape,int color,float size,float alpha){
+     float w=size*cam.zoom;
+     g.Light(shape,color,cam.X(q.x),cam.Y(q.y,q.z),w,w,life*alpha,t*46);
+    }
+    if(mage){
+     Light(tip,LightShape.Glow,3,72,.88f);
+     Light(tip,LightShape.Star,5,32,.96f);
+    }
+    for(int j=0;j<24;j++){
+     float v=(t*.43f+j*.618f)%1,r=gel?29+v*13:39+9*Sin(v*Math.PI);
+     double angle=j*2.4+t*(mage?2.4:1.23);
+     Pt q=Offset(p,r*Cos(angle),v*(gel?57:103),r*Sin(angle));
+     if(mage)q=Along(q,tip,Ease(v));
+     Light(q,gel?LightShape.Drop:j%4==0?LightShape.Star:LightShape.Pearl,j%4==0?1:tint,gel?8:6+j%4,Sin(v*Math.PI));
     }
    }
   }
@@ -59,8 +128,9 @@ namespace FateInHand.Play {
    string mode=roster.Length==2?"1v1 单挑":"2v2 团队";
    int elapsed=(int)(now-finishAt);
    if(!Settling){
+    VictoryLights();
     g.Label(300,0,680,64,mode+"    /    第 "+d.Round+" 回合",20,sub);
-    int y=79-(int)(125*Math.Pow(1-Unit(elapsed/460f),3));
+    int y=79-(int)(125*(1-Ease(elapsed/920f)));
     Frame(456,y,368,86,0x947C54,dark,2);
     g.Box(478,y+42,68,2,VerdictColor);g.Box(734,y+42,68,2,VerdictColor);
     g.Label(550,y,180,86,Verdict,43,VerdictColor);

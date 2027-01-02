@@ -80,6 +80,18 @@ namespace FateInHand.Play {
     height=4*((first+511)/512);return parts;
    }
   }
+  // The drake slime has no jaw joint. Anchor the shared jet on its front
+  // surface below the eyes, using the same deforming body as the gel renderer.
+  public static Pt GelBreathOrigin(Sculpture actor){
+   var root=V(actor.x,actor.y,actor.z);
+   foreach(var part in actor.faces.Values){
+    if(!(part is JointBatch body)||body.atlas!=MimicAtlas||body.bone!=0||body.reserve)continue;
+    body.Sample(actor,0,out var o,out _,out var up,out var front);
+    var muzzle=Add(o,Add(Mul(up,27*body.size),Mul(front,26*body.size)));
+    return Add(root,actor.TurnPoint(muzzle));
+   }
+   return Add(root,actor.TurnPoint(V(0,40,21)));
+  }
   static void BuildMimic(Sculpture a,int team,bool show,bool crowded,bool revived,Form form,int kits,bool casting){
    bool dragon=form!=Form.Initial;
    int jewels=(kits&3)|((kits&8)>>1);

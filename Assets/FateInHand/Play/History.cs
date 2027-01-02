@@ -5,7 +5,8 @@ namespace FateInHand.Play {
   const int PageSize=6;
   // A pinned range is measured from the beginning, not from the moving tail.
   int pinnedEnd=-1,publicBeforeRoll;
-  public int PublicCount=>game==null?0:Showing&&!Revealed?publicBeforeRoll:game.log.Count;
+  public int PublicCount=>game==null?0:Showing&&!Revealed?publicBeforeRoll:
+   Performing||Showing&&(draw.Source!=0||sequence.Count>0)?Math.Min(presentedLog,game.log.Count):game.log.Count;
   internal int HistoryEnd=>End;
   int End=>pinnedEnd<0?PublicCount:Math.Min(pinnedEnd,PublicCount);
   public void ScrollHistory(int rows){

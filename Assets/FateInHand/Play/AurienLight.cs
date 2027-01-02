@@ -16,7 +16,7 @@ namespace FateInHand.Play {
   void StatusMist(){
    for(int i=0;i<sky.pawns.Count;i++){
     var p=sky.pawns[i];
-    if(p==null||gone[i]||!game.d.Fighters[i].Poisoned||p.sx<.1f)continue;
+    if(p==null||gone[i]||!VisibleFighter(i).Poisoned||p.sx<.1f)continue;
     if(!Holding&&beat?.kind==Fx.Poison&&beat.b==i)continue;
     float x=cam.X(p.x),y=cam.Y(p.y+7,p.z-pullZ),z=cam.zoom*p.sx;
     for(int j=0;j<8;j++){
@@ -27,8 +27,7 @@ namespace FateInHand.Play {
    }
   }
   void StarInfall(float s){
-   Pt p=Sky.Island((int)places[beat.a],roster.Length);
-   float x=640+(p.x-cam.x)*cam.zoom,y=360+(.6f*(p.z-pullZ-cam.z)-14.4f)*cam.zoom,a=Window(s,0,.21f,.69f,1);
+   float x=FocusX,y=FocusY,a=Window(s,0,.21f,.69f,1);
    float r=Horizon(s)*cam.zoom;
    if(r<1||a<=0)return;
    void L(LightShape shape,int c,float w,float h,float alpha,float deg=0){
@@ -41,8 +40,9 @@ namespace FateInHand.Play {
     int sector=i/2;
     float f=(s*1.56f+sector*.379f+(i%2)*.5f)%1;
     double b=sector*tau/16+.12*Sin(sector*9.1+s*3)+.34*s;
-    float distance=655*(1-f)*(1-f);
-    float alpha=a*Sin(f*Math.PI);
+    // Ease in at the perimeter and fade before a stream wraps around.
+    float distance=655*(1-Ease(f));
+    float alpha=a*Sin(f*Math.PI)*Window(f,0,.10f,.89f,1);
     if(alpha<.01f)continue;
     for(int j=0;j<2;j++){
      float d=distance+148*j;
@@ -76,19 +76,19 @@ namespace FateInHand.Play {
    if(a>0){
     g.Light(LightShape.Glow,0,x,y+30*z,151*z,44*z,.78f*a,0);
     double spin=Spin(s);
-    float tongues=1-Ease((s-.12f)/.106f);
+    float tongues=1-Ease((s-.058f)/.089f);
     for(int arm=0;arm<3;arm++)for(int j=0;j<10;j++){
      double b=spin+arm*tau/3-j*.109;
      float px=x+43*z*Cos(b),py=y+z*(29+23*Sin(b));
      float f=Window(s,0,.038f,.19f,.33f)*(1-j*.096f);
      if(f<=0)continue;
-     g.Light(LightShape.Pearl,gold?1:0,px,py,32*z,17*z,f,0);
+     g.Light(LightShape.Pearl,gold?1:0,px,py,16*z,7*z,f*.65f,0);
      if(tongues<=0)continue;
-     float h=z*(40+6*Sin(31*s+arm)-j*2.4f)*Ease(s/.047f);
+     float h=z*(14+3*Sin(31*s+arm)-j*1.3f)*Ease(s/.047f);
      if(h<.1f)continue;
-     if(j==0)g.Light(LightShape.Glow,8,px,py-h*.35f,52*z,61*z,f*tongues,0);
-     g.Light(LightShape.Tongue,0,px,py-h*.39f,28*z,h,f*tongues,34*Sin(b));
-     g.Light(LightShape.Tongue,1,px,py-h*.32f,17*z,h*.76f,f*tongues,34*Sin(b));
+     if(j==0)g.Light(LightShape.Glow,8,px,py-h*.35f,31*z,17*z,f*tongues*.68f,0);
+     g.Light(LightShape.Tongue,0,px,py-h*.39f,11*z,h,f*tongues*.74f,49*Sin(b));
+     g.Light(LightShape.Tongue,1,px,py-h*.32f,5*z,h*.62f,f*tongues*.85f,49*Sin(b));
     }
    }
    float glow=Window(s,.31f,.397f,.435f,.56f);
@@ -100,8 +100,8 @@ namespace FateInHand.Play {
     g.Light(LightShape.Pearl,i%3==0?0:1,px,py,6*z,10*z,glow,26*Cos(b));
    }
    if(!gold)return;
-   for(int j=0;j<3;j++){
-    float u=Unit((s-.48f-j*.072f)/.33f),w=120+u*1940;
+   for(int j=0;j<5;j++){
+    float u=Unit((s-.48f-j*.062f)/.268f),w=120+u*1940;
     if(u<=0||u>=1)continue;
     g.Light(LightShape.Ring,1,x,y-u*166,w,w*.65f,.57f*Sin(u*Math.PI),0);
     for(int i=0;i<12;i++){

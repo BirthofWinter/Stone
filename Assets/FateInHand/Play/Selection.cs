@@ -24,7 +24,7 @@ namespace FateInHand.Play {
   }
  }
  public partial class Table {
-  public const int RevealMs=4000;
+  public const int RevealMs=5100;
   public bool Lineup{get;private set;}
   long revealAt;
   int variant;
@@ -205,7 +205,7 @@ namespace FateInHand.Play {
   void PaintLineup(){
    int n=roster.Length;
    float u=Unit((now-revealAt)/(float)RevealMs);
-   int slide=(int)(410*Math.Pow(1-Unit(u*8),3));
+   int slide=(int)(410*(1-Ease(u/.21f)));
    g.Label(330,0,620,64,(n==2?"1v1":"2v2")+"    /    阵 容 公 示",23,gold);
    for(int i=0;i<n;i++){
     bool left=i<n/2;

@@ -43,7 +43,7 @@ namespace FateInHand.Play {
     if(journal!=null)FrontButton(683,642,184,67,"对局历史",OpenArchive);
     FrontButton(880,642,184,67,"角色图鉴",()=>{heroPage=(int)roster[localSeat-1];screen=Front.Codex;});
     FrontButton(1077,642,192,67,"玩法说明",()=>{screen=Front.Guide;lesson=0;practice=0;opponent=Hand.Rock;});
-    g.Label(12,673,168,35,"V0.9.16.6",16,white);
+    g.Label(12,673,168,35,"V0.9.16.14",16,white);
   }
   void PaintFront(){
    PaintHome();

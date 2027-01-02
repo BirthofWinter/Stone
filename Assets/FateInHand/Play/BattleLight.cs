@@ -114,8 +114,9 @@ namespace FateInHand.Play {
    bool gel=kind==Fx.Rebirth;
    int tint=poison?4:gel?6:kind==Fx.Silence?3:kind==Fx.Bolt||kind==Fx.Pull||kind==Fx.Bounce?2:kind==Fx.Blade?5:0;
    if(kind==Fx.Poison&&beat.failed)x+=38*z;
-   if(kind==Fx.Breath&&roster[beat.a]==Hero.Ignis&&Sky.IgnisAnimated){
-    var mouth=Sky.DragonMouth(sky.pawns[beat.a]);
+   if(kind==Fx.Breath){
+    var caster=sky.pawns[beat.a];if(caster==null)return;
+    var mouth=roster[beat.a]==Hero.Mimic?Sky.GelBreathOrigin(caster):Sky.DragonMouth(caster);
     float mx=X(mouth),my=Y(mouth),tx=x+(beat.failed?dir*44*z:0),ty=cy-(beat.failed?60*z:0);
     float angle=(float)(Math.Atan2(ty-my,tx-mx)*180/Math.PI);
     float distance=(float)Math.Sqrt((tx-mx)*(tx-mx)+(ty-my)*(ty-my))/z;
@@ -145,6 +146,12 @@ namespace FateInHand.Play {
     }
     return;
    }
+   if(kind==Fx.Poison&&after>0){
+    float flash=Window(after,0,.07f,.12f,.48f);
+    Halo(beat.failed?5:4,x,y-42*z,78,.83f*flash);
+    Star(5,x,y-42*z,44,.91f*flash,s*194);
+    if(beat.failed)return;
+   }
    if(poison){
     float life=kind==Fx.Poison?after:s;
     float a=Sin(life*Math.PI);
@@ -171,7 +178,33 @@ namespace FateInHand.Play {
    }
    if(kind==Fx.Pull){StarInfall(s);return;}
    if(kind==Fx.Copy){
-    Halo(6,x,cy,89,pulse*.61f);Star(5,x,cy,34,pulse,s*230);
+    float gather=Window(s,.43f,.75f,.8f,1);
+    float sx=X(src),sy=Y(src)-37*z;
+    float dx=sx-x,dy=sy-cy,angle=(float)(Math.Atan2(dy,dx)*180/Math.PI);
+    float peel=Window(s,0,.17f,.42f,.72f);
+    Halo(6,sx,sy,147,peel*.38f);
+    for(int i=0;i<11;i++){
+     float u=Unit((s-.13f-i*.031f)/.48f);
+     float t=u*u;
+     float spread=Sin(i*4.2)*47*(1-t)*z;
+     float px=x+dx*(1-t)+spread*Sin(angle*Math.PI/180);
+     float py=cy+dy*(1-t)-spread*Cos(angle*Math.PI/180)-16*z*Sin(t*Math.PI);
+     Mark(LightShape.Stream,i%3==0?5:6,px,py,32+t*65,7+11*(1-t),.58f*Sin(u*Math.PI),angle);
+    }
+    float focus=Window(s,.24f,.49f,.84f,.97f);
+    float reach=Math.Min(108,(float)Math.Sqrt(dx*dx+dy*dy)*.29f/z);
+    for(int j=0;j<6;j++){
+     float u=j/6f;
+     float dist=reach*u*z;
+     float px=x+dist*Cos(angle*Math.PI/180),py=cy+dist*Sin(angle*Math.PI/180)-5*u*z;
+     Mark(LightShape.Glow,j<2?5:2,px,py,reach*.85f,9+u*36,focus*(1-u)*.85f,angle);
+    }
+    Halo(10,x,cy,52,focus*.65f);
+    Halo(2,x,cy,93,focus*.69f);
+    Mark(LightShape.Star,5,x,cy,83,43,focus,angle);
+    Halo(beat.failed?0:6,x,cy,53,gather);
+    Mark(LightShape.Pearl,5,x,cy,28,20,focus,angle);
+    Circle(6,x,y,131*(1-gather)+27,gather*.8f);
     return;
    }
    if(kind==Fx.Transform){

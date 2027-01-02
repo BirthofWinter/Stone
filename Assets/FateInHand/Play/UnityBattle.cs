@@ -7,6 +7,7 @@ public sealed class UnityBattle:MonoBehaviour {
  Camera view;
  int version=-1;
  readonly List<Mesh> meshes=new List<Mesh>();
+ readonly Dictionary<Sky.Terrain,Mesh> terrainMeshes=new Dictionary<Sky.Terrain,Mesh>();
  GameObject stage;
  Material material,horizon;
  Texture2D mist;
@@ -24,7 +25,7 @@ public sealed class UnityBattle:MonoBehaviour {
  void Awake(){
   gelProperties=new MaterialPropertyBlock();
   rippleId=Shader.PropertyToID("_Ripple");
-  Application.targetFrameRate=60;
+  Application.targetFrameRate=Mathf.Clamp((int)Math.Round(Screen.currentResolution.refreshRateRatio.value),60,144);
   if(SystemInfo.graphicsDeviceType!=UnityEngine.Rendering.GraphicsDeviceType.Null)
    QualitySettings.antiAliasing=Math.Max(4,QualitySettings.antiAliasing);
   debugRun=Array.IndexOf(Environment.GetCommandLineArgs(),"-fateSmoke")>=0;
@@ -34,11 +35,12 @@ public sealed class UnityBattle:MonoBehaviour {
   Sky.LoadIgnis(Resources.Load<TextAsset>("Ignis").bytes);
   table=debugRun?PlayerCheck.CreateTable():new Table();table.CopyAddress=text=>GUIUtility.systemCopyBuffer=text;if(!debugRun)table.EnableHistory();ink=new PaintGui();
   table.WarmMagic();
+  RenderMagic();
   view=gameObject.AddComponent<Camera>();
   gameObject.AddComponent<AudioListener>();source=gameObject.AddComponent<AudioSource>();
   foreach(string id in Table.Sounds){
    var player=gameObject.AddComponent<AudioSource>();player.playOnAwake=false;
-   player.clip=Resources.Load<AudioClip>(id);player.volume=id=="Reveal"?.21f:.44f;
+   player.clip=Resources.Load<AudioClip>(id);if(player.clip)player.clip.LoadAudioData();player.volume=Table.SoundLevel(id);
    players[id]=player;
   }
   table.PlaySound+=id=>{if(players[id].clip)players[id].Play();};
@@ -160,14 +162,16 @@ public sealed class UnityBattle:MonoBehaviour {
  }
  readonly Material[] ground=new Material[7];
  void AddTerrain(Transform parent,Sky.Terrain part){
-  int n=part.Count;
-  var verts=new Vector3[n];var uv=new Vector2[n];var indices=new int[n];
-  for(int j=0;j<n;j++){
-   var p=part[j];verts[j]=new Vector3(p.x,p.y,-p.z);
-   uv[j]=new Vector2(part.uv[j].x,1-part.uv[j].y);indices[j]=n-1-j;
+  if(!terrainMeshes.TryGetValue(part,out var mesh)){
+   int n=part.Count;
+   var verts=new Vector3[n];var uv=new Vector2[n];var indices=new int[n];
+   for(int j=0;j<n;j++){
+    var p=part[j];verts[j]=new Vector3(p.x,p.y,-p.z);
+    uv[j]=new Vector2(part.uv[j].x,1-part.uv[j].y);indices[j]=n-1-j;
+   }
+   mesh=new Mesh{vertices=verts,uv=uv,triangles=indices};
+   mesh.RecalculateNormals();terrainMeshes.Add(part,mesh);
   }
-  var mesh=new Mesh{vertices=verts,uv=uv,triangles=indices};
-  mesh.RecalculateNormals();meshes.Add(mesh);
   var node=new GameObject("Stonework");node.transform.SetParent(parent,false);
   if(!ground[part.tile]&&part.tile>=2){
    var fx=new Material(Resources.Load<Shader>("Beacon"));
@@ -183,7 +187,7 @@ public sealed class UnityBattle:MonoBehaviour {
   joints.Clear();floating.Clear();shells.Clear();dragonSkeletons.Clear();
   horizon.SetFloat("_Battle",table.game==null?0:1);
   horizon.mainTexture=Resources.Load<Texture2D>(table.game==null?"Dusk":"Twilight");
-  if(stage)Destroy(stage);
+  if(stage){stage.SetActive(false);Destroy(stage);}
   foreach(var mesh in meshes)Destroy(mesh);
   meshes.Clear();
   stage=new GameObject("Skyborne");
@@ -208,7 +212,7 @@ public sealed class UnityBattle:MonoBehaviour {
  Material[] worldMats;
  Material roarBlur;
  readonly List<Vector2> surfaceUV=new List<Vector2>();
- int[] burnStages;
+ Texture2D burnMask;
  readonly List<Texture2D> magicMaps=new List<Texture2D>();
  readonly List<Vector3> magicVertices=new List<Vector3>();
  Mesh steelLink;
@@ -239,26 +243,27 @@ public sealed class UnityBattle:MonoBehaviour {
   RenderChains();
   if(worldMeshes==null){
    worldMeshes=new Mesh[table.magic.Length];
-   worldMats=new Material[worldMeshes.Length];burnStages=new int[worldMeshes.Length];
+   worldMats=new Material[worldMeshes.Length];
+   burnMask=new Texture2D(MagicMesh.Side,MagicMesh.Side,TextureFormat.Alpha8,false,true){wrapMode=TextureWrapMode.Clamp};
+   burnMask.LoadRawTextureData(MagicMesh.BurnMask());burnMask.Apply(false,true);magicMaps.Add(burnMask);
   }
   for(int i=0;i<worldMeshes.Length;i++){
-   var m=table.magic[i];if(!m.Visible)continue;
+   var m=table.magic[i];if(!m.Visible&&m.surface==0)continue;
    if(!worldMeshes[i]){
     worldMeshes[i]=new Mesh();worldMeshes[i].MarkDynamic();
     var mat=worldMats[i]=new Material(Resources.Load<Shader>("WorldMagic"));
     Color tint=C(m.rgb);tint.a=m.opacity/255f;mat.SetColor("_Tint",tint);
     if(m.surface!=0){
      var map=new Texture2D(MagicMesh.Side,MagicMesh.Side,TextureFormat.RGBA32,true){wrapMode=TextureWrapMode.Clamp};
-     map.LoadRawTextureData(m.Texture());map.Apply(true,!m.Fire);burnStages[i]=m.burn;
+     map.LoadRawTextureData(m.Texture());map.Apply(true,true);
+     if(m.Fire)mat.SetTexture("_BurnMask",burnMask);
      magicMaps.Add(map);mat.mainTexture=map;
     }
     mat.SetInt("_Write",m.opacity==255?1:0);
     mat.renderQueue=m.opacity==255?2450:3000+i;
    }
-   if(m.Fire&&burnStages[i]!=m.burn){
-    var map=(Texture2D)worldMats[i].mainTexture;
-    map.LoadRawTextureData(m.Texture());map.Apply(true,false);burnStages[i]=m.burn;
-   }
+   if(!m.Visible)continue;
+   if(m.Fire)worldMats[i].SetFloat("_Burn",m.burn);
    var mesh=worldMeshes[i];
    Matrix4x4 placement=Matrix4x4.identity;
    if(m.orbital){
@@ -281,15 +286,20 @@ public sealed class UnityBattle:MonoBehaviour {
   }
  }
  void OnRenderImage(RenderTexture src,RenderTexture dst){
-  if(table==null||table.shock<=0){Graphics.Blit(src,dst);return;}
+  if(table==null||(table.shock<=0&&table.Suction<=0)){Graphics.Blit(src,dst);return;}
   if(!roarBlur)roarBlur=new Material(Resources.Load<Shader>("RoarBlur"));
   roarBlur.SetFloat("_Strength",table.shock);
+  roarBlur.SetFloat("_Suction",table.Suction);
+  roarBlur.SetVector("_Rift",new Vector4(table.RiftSource.x,720-table.RiftSource.y,table.RiftSink.x,720-table.RiftSink.y));
+  roarBlur.SetVector("_Focus",table.PullFocus?
+   new Vector4(table.FocusX/1280f,1-table.FocusY/720f,table.magic[3].orbitScale*table.cam.zoom/720f,1):Vector4.zero);
   Graphics.Blit(src,dst,roarBlur);
  }
  void OnDestroy(){
   if(steel)Destroy(steel);if(steelLink)Destroy(steelLink);
   foreach(var map in magicMaps)Destroy(map);
   if(worldMeshes!=null)foreach(var mesh in worldMeshes)if(mesh)Destroy(mesh);
+  foreach(var groundMesh in terrainMeshes.Values)Destroy(groundMesh);
   if(worldMats!=null)foreach(var mat in worldMats)if(mat)Destroy(mat);
   if(roarBlur)Destroy(roarBlur);
   ink?.ReleaseLights();if(mist)Destroy(mist);foreach(var layer in ground)if(layer)Destroy(layer);foreach(var batch in dragonBatches.Values)Destroy(batch);foreach(var skin in skins)if(skin){if(skin!=skins[Sky.MimicAtlas]&&skin!=skins[Sky.MortAtlas]){Destroy(skin.GetTexture("_Sheen"));Destroy(skin.GetTexture("_Glow"));}Destroy(skin.mainTexture);Destroy(skin);}table?.CloseLan();foreach(var mesh in meshes)Destroy(mesh);if(material)Destroy(material);if(horizon)Destroy(horizon);}
@@ -309,7 +319,10 @@ public sealed class UnityBattle:MonoBehaviour {
    var node=stage.transform.GetChild(i);
    var pivot=p.TurnPoint(new Pt());
    node.position=new Vector3(p.x+pivot.x,p.y+pivot.y,-p.z-pivot.z);
-   node.localRotation=p.yaw==0?Quaternion.identity:Quaternion.AngleAxis(-p.yaw*Mathf.Rad2Deg,new Vector3(0,Mathf.Cos(p.tilt),Mathf.Sin(p.tilt)));
+   if(p.fallPitch!=0||p.fallTurn!=0){
+    Pt up=p.Rotate(new Pt(0,1,0)),front=p.Rotate(new Pt(0,0,1));
+    node.localRotation=Quaternion.LookRotation(new Vector3(-front.x,-front.y,front.z),new Vector3(up.x,up.y,-up.z));
+   }else node.localRotation=p.yaw==0?Quaternion.identity:Quaternion.AngleAxis(-p.yaw*Mathf.Rad2Deg,new Vector3(0,Mathf.Cos(p.tilt),Mathf.Sin(p.tilt)));
    node.localScale=new Vector3(p.sx,p.sy,p.sz);
   }
   double clock=Time.realtimeSinceStartupAsDouble;
@@ -418,9 +431,9 @@ public sealed class UnityBattle:MonoBehaviour {
   }
   readonly Texture2D abilities=Resources.Load<Texture2D>("Abilities");
   public override void Icon(int id,int x,int y,int size,bool enabled=true){
-   GUI.color=enabled?Color.white:new Color(.36f,.36f,.36f,1);
+   GUI.color=Faded(enabled?Color.white:new Color(.36f,.36f,.36f,1));
    GUI.DrawTextureWithTexCoords(new Rect(x,y,size,size),abilities,new Rect(id%4*.25f+.003f,.753f-id/4*.25f,.244f,.244f));
-   GUI.color=Color.white;
+   GUI.color=Faded(Color.white);
   }
   static readonly Dictionary<int,Texture2D> discs=new Dictionary<int,Texture2D>();
   public override void Oval(int x,int y,int rx,int ry,int color,int line=0){
@@ -435,18 +448,28 @@ public sealed class UnityBattle:MonoBehaviour {
     }
     tex.SetPixels32(pixels);tex.Apply(false,true);discs.Add(key,tex);
    }
-   GUI.color=C(color);GUI.DrawTexture(new Rect(x-rx,y-ry,rx*2,ry*2),tex);GUI.color=Color.white;
+   GUI.color=Faded(C(color));GUI.DrawTexture(new Rect(x-rx,y-ry,rx*2,ry*2),tex);GUI.color=Faded(Color.white);
   }
   readonly Texture2D atlas=Resources.Load<Texture2D>("Hands");
+  float fade=1;
+  Color Faded(Color color){color.a*=fade;return color;}
+  public override void BeginFade(float alpha){fade=alpha;GUI.color=Faded(Color.white);}
+  public override void EndFade(){fade=1;GUI.color=Faded(Color.white);}
+  public override void Wash(bool white,float opacity){
+   if(opacity<=0)return;
+   var old=GUI.color;var tint=white?Color.white:Color.black;
+   tint.a=opacity;GUI.color=tint;
+   GUI.DrawTexture(new Rect(0,0,1280,720),Texture2D.whiteTexture);GUI.color=old;
+  }
   public override void Dim(){
    GUI.color=new Color(.02f,.04f,.11f,.64f);
-   GUI.DrawTexture(new Rect(0,0,1280,720),Texture2D.whiteTexture);GUI.color=Color.white;
+   GUI.DrawTexture(new Rect(0,0,1280,720),Texture2D.whiteTexture);GUI.color=Faded(Color.white);
   }
   public override void Sprite(int x,int y,int w,int h,int a,int b,int sw,int sh){
    GUI.DrawTextureWithTexCoords(new Rect(x,y,w,h),atlas,new Rect(a/1600f,1-(b+sh)/900f,sw/1600f,sh/900f));
   }
   public override void Box(int x,int y,int w,int h,int color){
-   GUI.color=C(color);GUI.DrawTexture(new Rect(x,y,w,h),Texture2D.whiteTexture);GUI.color=Color.white;
+   GUI.color=Faded(C(color));GUI.DrawTexture(new Rect(x,y,w,h),Texture2D.whiteTexture);GUI.color=Faded(Color.white);
   }
   public override void Label(int x,int y,int w,int h,string value,int size,int color){
    if(style==null)style=new GUIStyle{alignment=TextAnchor.MiddleCenter,font=Font.CreateDynamicFontFromOSFont(new[]{"SimSun","Microsoft YaHei","Arial"},20),clipping=TextClipping.Clip};

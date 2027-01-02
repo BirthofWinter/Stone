@@ -11,12 +11,26 @@ public class Sculpture {
  public Sky.Motion clip;
  public bool gelReborn;
  public Sculpture marker;
+ internal Ragdoll ragdoll;
  public float phase,idleOffset,clipWeight=1;
  public Pt throwTarget;
  // Imported characters are already tilted towards the board camera. Rotate about their
  // actual up axis at the feet, including the mirrored facing of the second team.
+ public float salute,bow,fallPitch,fallTurn,collapse,ringScale=1;
+ // Pitch about the feet, then steer the falling body along the platform.
+ Pt FallRotation(Pt v,bool inverse){
+  float a=(float)Math.Cos(fallPitch),b=(float)Math.Sin(fallPitch);
+  float c=(float)Math.Cos(fallTurn),d=(float)Math.Sin(fallTurn);
+  if(inverse){
+   float depth=v.x*d+v.z*c;
+   return new Pt(v.x*c-v.z*d,v.y*a+depth*b,depth*a-v.y*b);
+  }
+  float z=v.y*b+v.z*a;
+  return new Pt(v.x*c+z*d,v.y*a-v.z*b,z*c-v.x*d);
+ }
  public float yaw,bindYaw,tilt,pivotZ;
  public Pt Rotate(Pt v,bool inverse=false){
+  if(fallPitch!=0||fallTurn!=0)return FallRotation(v,inverse);
   if(yaw==0)return v;
   float c=(float)Math.Cos(yaw),s=(float)Math.Sin(inverse?-yaw:yaw);
   float h=(float)Math.Cos(tilt),t=(float)Math.Sin(tilt);
@@ -25,7 +39,7 @@ public class Sculpture {
   return new Pt(v.x*c+depth*s,up*h+d*t,d*h-up*t);
  }
  public Pt TurnPoint(Pt v,bool inverse=false){
-  if(yaw==0)return v;
+  if(yaw==0&&fallPitch==0&&fallTurn==0)return v;
   var q=Rotate(new Pt(v.x,v.y-7,v.z-pivotZ),inverse);
   return new Pt(q.x,q.y+7,q.z+pivotZ);
  }
@@ -50,6 +64,14 @@ public partial class Sky {
  public readonly List<Sculpture> parts=new List<Sculpture>();
  public readonly List<Sculpture> pawns=new List<Sculpture>();
  public int revision;
+ // Fallen figures stay in the render list only, never in the live seat list.
+ internal readonly Sculpture[] fallen=new Sculpture[4];
+ internal void NewMatch(){Array.Clear(fallen,0,fallen.Length);signature=null;}
+ internal void LeaveBody(int seat){
+  var body=pawns[seat];if(body==null)return;
+  if(body.marker!=null){body.marker.sx=body.marker.sz=0;body.marker=null;}
+  fallen[seat]=body;pawns[seat]=null;
+ }
  const int gold=0xE8BE71,stone=0x566581,navy=0x243451,white=0xF8EBD5;
  Sculpture New(float x,float y,float z){var s=new Sculpture{x=x,y=y,z=z};parts.Add(s);return s;}
  public static float Radius(int n)=>n==2?186:151;
@@ -77,7 +99,7 @@ public partial class Sky {
   foreach(var p in pawns){
    if(p==null||p.marker==null)continue;
    var m=p.marker;
-   m.x=p.x;m.z=p.z;m.sx=m.sz=Math.Min(1,Math.Abs(p.sx));
+   m.x=p.x;m.z=p.z;m.sx=m.sz=p.ringScale*Math.Min(1,Math.Abs(p.sx));
   }
  }
  static void LightPatch(Sculpture a,float x,float y,float z,float size,int tile){
@@ -327,10 +349,11 @@ public partial class Sky {
   }
  }
  readonly Dictionary<int,Sculpture[]> landscapes=new Dictionary<int,Sculpture[]>();
- public void Build(ICombatSession c,Hero[] roster,int caster=0){
-  string key=caster+"|"+string.Join("/",c.d.Fighters.Select(f=>$"{f.Hero}:{f.Place}:{f.Form}:{f.Kits}:{f.Revived}:{f.HP.Empty}"));
+ public void Build(ICombatSession c,Hero[] roster,int caster=0,int pending=0){
+  string key=pending+"|"+caster+"|"+string.Join("/",c.d.Fighters.Select(f=>$"{f.Hero}:{f.Place}:{f.Form}:{f.Kits}:{f.Revived}:{f.HP.Empty}"));
   if(key==signature)return;
   signature=key;
+  var prior=pending==0?null:pawns.ToArray();
   parts.Clear();pawns.Clear();revision++;
   int n=roster.Length;
 
@@ -342,7 +365,18 @@ public partial class Sky {
    landscapes.Add(n,parts.ToArray());
   }
   foreach(var f in c.d.Fighters){
-   if(f.HP.Empty){pawns.Add(null);continue;}
+   if(f.HP.Empty){
+    var body=fallen[f.Seat-1];
+    // A move or a form swap can rebuild the board before a lethal poison beat.
+    int index=f.Seat-1;
+    if(body==null&&(pending&(1<<index))!=0&&index<prior.Length&&prior[index]!=null){
+     body=prior[index];parts.Add(body);pawns.Add(body);
+     if(body.marker!=null)parts.Add(body.marker);
+     continue;
+    }
+    if(body!=null)parts.Add(body);
+    pawns.Add(null);continue;
+   }
    var others=c.d.Fighters.Where(t=>t.Place==f.Place&&!t.HP.Empty).ToList();
    int k=others.IndexOf(f);
    var a=Figure(f.Hero,f.Form,f.Team,f.Seat,f.Revived,others.Count>2,f.Kits,caster==f.Seat);

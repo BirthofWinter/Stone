@@ -15,6 +15,8 @@ using FateInHand.Play;
 class Desktop:Ink {
  readonly Table t=new Table();
  readonly Grid page=new Grid{Width=1280,Height=720,ClipToBounds=true};
+ readonly Viewport3D portal=new Viewport3D{IsHitTestVisible=false,Visibility=Visibility.Collapsed};
+ readonly Model3DGroup portalLayer=new Model3DGroup();
  readonly Viewport3D scene=new Viewport3D{IsHitTestVisible=false};
  readonly Surface hud=new Surface();
  readonly Stopwatch clock=Stopwatch.StartNew();
@@ -58,13 +60,21 @@ class Desktop:Ink {
   score.MediaEnded+=(s,e)=>{score.Position=TimeSpan.Zero;if(currentMusic==Table.ThemeKey)score.Play();};
   score.Open(Clip(t.MusicTrack));score.Play();
   foreach(string id in Table.Sounds){
-   var p=new MediaPlayer{Volume=id=="Reveal"?.21:.44};
+   var p=new MediaPlayer{Volume=Table.SoundLevel(id)};
    p.Open(Clip(id));players[id]=p;
   }
   t.PlaySound+=id=>{var p=players[id];p.IsMuted=false;p.Position=TimeSpan.Zero;p.Play();};
  }
  void CloseAudio(){
   resultMusic.Close();score.Close();foreach(var p in players.Values)p.Close();
+ }
+ public override void BeginFade(float alpha)=>pen.PushOpacity(alpha);
+ public override void EndFade()=>pen.Pop();
+ public override void Wash(bool white,float opacity){
+  if(opacity<=0)return;
+  pen.PushOpacity(opacity);
+  pen.DrawRectangle(white?Brushes.White:Brushes.Black,null,new Rect(0,0,1280,720));
+  pen.Pop();
  }
  public override void Dim(){
   pen.DrawRectangle(new SolidColorBrush(Color.FromArgb(161,4,10,26)),null,new Rect(0,0,1280,720));
@@ -265,20 +275,43 @@ class Desktop:Ink {
  sealed class SkinStrip {
   readonly Sculpture actor;
   readonly Sky.DragonBatch batch;
-  readonly int[] corners;
+  // UV seams duplicate positions. Evaluate each bound vertex once per frame.
+  sealed class Layout {
+   public readonly int[] first,slot;
+   public Layout(Sky.DragonBatch data,bool glow,int count){
+    var ids=new Dictionary<int,int>();
+    var unique=new List<int>();
+    slot=new int[count];
+    int k=0;var mask=radiance[data.atlas];
+    for(int i=0;i<data.source.Length;i++)if((mask[data.source[i]]!=0)==glow)
+     for(int j=0;j<3;j++){
+      int corner=3*i+j,id=data.vertexIds[corner];
+      if(!ids.TryGetValue(id,out int index)){
+       index=unique.Count;ids.Add(id,index);unique.Add(corner);
+      }
+      slot[k++]=index;
+     }
+    first=unique.ToArray();
+   }
+  }
+  static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MeshGeometry3D,Layout> layouts=new System.Runtime.CompilerServices.ConditionalWeakTable<MeshGeometry3D,Layout>();
+  public static void Warm(Sky.DragonBatch data,MeshGeometry3D mesh,bool glow){
+   if(mesh.Positions.Count!=0)layouts.GetValue(mesh,key=>new Layout(data,glow,key.Positions.Count-3));
+  }
+  readonly Layout layout;
+  readonly Point3D[] deformed;
   Point3DCollection spare;
   readonly Matrix3D[] pose=new Matrix3D[16];
   public readonly MeshGeometry3D mesh;
   public SkinStrip(Sculpture owner,Sky.DragonBatch data,MeshGeometry3D source,bool glow){
    actor=owner;batch=data;
    mesh=new MeshGeometry3D{Normals=source.Normals,TextureCoordinates=source.TextureCoordinates};
-   corners=new int[source.Positions.Count-3];
+   Warm(data,source,glow);
+   layouts.TryGetValue(source,out layout);
+   deformed=new Point3D[layout.first.Length];
    mesh.Positions=new Point3DCollection(source.Positions);
    spare=new Point3DCollection(source.Positions);
-   int k=0;var mask=radiance[data.atlas];
-   for(int i=0;i<data.source.Length;i++)if((mask[data.source[i]]!=0)==glow)
-    for(int j=0;j<3;j++)corners[k++]=3*i+j;
-   Sample(0);
+
   }
   public void Sample(double seconds){
    for(int b=0;b<16;b++){
@@ -288,12 +321,14 @@ class Desktop:Ink {
    // Populate a detached buffer: no per-vertex notifications on the live model.
    var points=spare;
    var w=batch.binding;
-   for(int j=0;j<corners.Length;j++){
-    int i=corners[j];var p=batch[i];var v=new Point3D(p.x,p.y,p.z);
+   for(int j=0;j<layout.first.Length;j++){
+    int i=layout.first[j];var p=batch[i];var v=new Point3D(p.x,p.y,p.z);
     var a=pose[w[i*3]].Transform(v);double t=w[i*3+2]/255.0;
-    points[j]=t==0?a:a+(pose[w[i*3+1]].Transform(v)-a)*t;
+    deformed[j]=t==0?a:a+(pose[w[i*3+1]].Transform(v)-a)*t;
    }
-   for(int j=corners.Length;j<corners.Length+3;j++)points[j]=points[0];
+   var slots=layout.slot;
+   for(int j=0;j<slots.Length;j++)points[j]=deformed[slots[j]];
+   for(int j=slots.Length;j<slots.Length+3;j++)points[j]=deformed[0];
    spare=mesh.Positions;mesh.Positions=points;
   }
  }
@@ -306,10 +341,52 @@ class Desktop:Ink {
    item.pose.Matrix=new Matrix3D(x.x,x.y,x.z,0,y.x,y.y,y.z,0,z.x,z.y,z.z,0,p.x,p.y,p.z,1);
   }
  }
+ // Fill detached buffers, then swap them into the retained 3D surface.
+ sealed class FlowSurface {
+  public readonly MeshGeometry3D mesh=new MeshGeometry3D();
+  public readonly GeometryModel3D model;
+  Point3DCollection spare=new Point3DCollection();
+  PointCollection tex=new PointCollection();
+  public FlowSurface(){model=new GeometryModel3D{Geometry=mesh};}
+  public void Update(MagicMesh m,Int32Collection indices,Material mat){
+   spare.Clear();
+   foreach(var p in m.points)spare.Add(new Point3D(p.x,p.y,p.z));
+   var old=mesh.Positions;mesh.Positions=spare;
+   spare=old==null||old.IsFrozen?new Point3DCollection(m.points.Count):old;
+   if(m.Fire||mesh.TextureCoordinates.Count==0){
+    tex.Clear();
+    foreach(var q in m.uv)tex.Add(new Point(q.x,q.y));
+    var prev=mesh.TextureCoordinates;mesh.TextureCoordinates=tex;
+    tex=prev==null||prev.IsFrozen?new PointCollection(m.uv.Count):prev;
+   }
+   if(mesh.TriangleIndices!=indices)mesh.TriangleIndices=indices;
+   if(model.Material!=mat){model.Material=mat;model.BackMaterial=mat;}
+  }
+ }
+ readonly Dictionary<MagicMesh,FlowSurface> surfaces=new Dictionary<MagicMesh,FlowSurface>();
  readonly Dictionary<int,int> burnStages=new Dictionary<int,int>();
  readonly Dictionary<MagicMesh,Int32Collection> topology=new Dictionary<MagicMesh,Int32Collection>();
  readonly Model3DGroup magicLayer=new Model3DGroup();
  readonly Dictionary<int,Material> magicMaterials=new Dictionary<int,Material>();
+ // Desktop/Absorption.hlsl, compiled for WPF's ps_2_0 software fallback.
+ sealed class RiftEffect:System.Windows.Media.Effects.ShaderEffect {
+  static readonly DependencyProperty Input=RegisterPixelShaderSamplerProperty("Input",typeof(RiftEffect),0);
+  static readonly DependencyProperty From=DependencyProperty.Register("From",typeof(Point),typeof(RiftEffect),new UIPropertyMetadata(new Point(),PixelShaderConstantCallback(0)));
+  static readonly DependencyProperty To=DependencyProperty.Register("To",typeof(Point),typeof(RiftEffect),new UIPropertyMetadata(new Point(),PixelShaderConstantCallback(1)));
+  static readonly DependencyProperty Strength=DependencyProperty.Register("Strength",typeof(double),typeof(RiftEffect),new UIPropertyMetadata(0.0,PixelShaderConstantCallback(2)));
+  public RiftEffect(){
+   var shader=new System.Windows.Media.Effects.PixelShader();
+   using(var stream=new MemoryStream(Convert.FromBase64String("AAL///7/PABDVEFCHAAAAMIAAAAAAv//BAAAABwAAAAAAQAAuwAAAGwAAAADAAAAAQACAHQAAAAAAAAAhAAAAAIAAgABAAoAjAAAAAAAAACcAAAAAgABAAEABgCkAAAAAAAAALQAAAACAAAAAQACAKQAAAAAAAAAYm9hcmQAq6sEAAwAAQABAAEAAAAAAAAAcG93ZXIAq6sAAAMAAQABAAEAAAAAAAAAc2luawCrq6sBAAMAAQACAAEAAAAAAAAAc291cmNlAHBzXzJfMABNaWNyb3NvZnQgKFIpIEhMU0wgU2hhZGVyIENvbXBpbGVyIDEwLjEAq6tRAAAFAwAPoAAAAAAAAMhCzczMPQAAgD9RAAAFBAAPoAAAoEQAADREAACAPwAAgL9RAAAFBQAPoAAAcEIAAKxCAABAQHsULj9RAAAFBgAPoAAAYECamRk+9ihcPgAA4EBRAAAFBwAPoFyPAj/NzEw6YQu2OgAAAABRAAAFCAAPoKRwPT8pXA8/MzOzPgAAgD8fAAACAAAAgAAAA7AfAAACAAAAkAAID6ABAAACAAADgAAA5KACAAADAQADgAAA5IEBAOSgWgAABAAABIABAOSAAQDkgAMAAKAHAAACAAAEgAAAqoBaAAAEAAAIgAEA5IABAOSBAwBVoFgAAAQAAASAAAD/gAMAqqAAAKqABQAAAwIAAYAAAKqAAQBVgAUAAAMCAAKAAACqgAEAAIAEAAAEAAADgAAA5LAEAOSgAADkgQUAAAMAAAiAAgBVgAAAAIAEAAAEAAAIgAAAVYACAACAAAD/gAUAAAMCAAOAAgDkgAQAG6BaAAAEAAABgAAA5IACAOSAAwAAoAUAAAMAAAKAAACqgAAA/4ABAAACAQAUgAAAVYAEAAAEAQAEgAEAqoAFAAChBQBVoAUAAAMBAASAAQCqgAEAqoAGAAACAQAEgAEAqoAFAAADAQAIgAAAAIAAAACABAAABAEABIABAP+AAQCqgQMA/6ALAAADAgAEgAEAqoADAACgBAAABAIAGIAAAFWABQCqoAUA/6AFAAADAAACgAAAVYAGAP+gBAAABAAAAYAAAACABwAAoAAAVYAFAAADAAADgAAAAIACAOSABQAAAwEABIACAP+AAgCqgAQAAAQBAAiAAAD/gAAAqoEDAP+gBAAABAAAFIAAAP+AAACqgAYAVaAFAAADAAAEgAAAqoAGAKqgBAAABAAAA4ABAOSBAACqgAAA5IAFAAADAAAUgAEA/4AGAACgBQAAAwAABIAAAKqAAQCqgAUAAAMAAASAAACqgAIAqoAFAAADAAAEgAAAqoACAACgBQAAAwAAA4AAAKqAAADkgAQAAAQBAAeAAACqgAgA5KEIAP+gBAAABAAAE4AAAOSABwDJoAAA5LBCAAADAAAPgAAA5IAACOSgBQAAAwAAB4ABAOSAAADkgAEAAAIACA+AAADkgP//AAA=")))shader.SetStreamSource(stream);
+   PixelShader=shader;
+   UpdateShaderValue(Input);UpdateShaderValue(From);UpdateShaderValue(To);UpdateShaderValue(Strength);
+  }
+  public void Set(Table state){
+   SetValue(From,new Point(state.RiftSource.x,state.RiftSource.y));
+   SetValue(To,new Point(state.RiftSink.x,state.RiftSink.y));
+   SetValue(Strength,(double)state.Suction);
+  }
+ }
+ RiftEffect rift;
  readonly System.Windows.Media.Effects.BlurEffect tremor=new System.Windows.Media.Effects.BlurEffect();
  readonly Model3DGroup chainLayer=new Model3DGroup();
  readonly List<GeometryModel3D> chainPool=new List<GeometryModel3D>();
@@ -349,8 +426,10 @@ class Desktop:Ink {
    var tr=(MatrixTransform3D)model.Transform;
    var mat=new Matrix3D(k,0,0,0,0,k,0,0,0,0,k,0,c.x,c.y,c.z,1);
    if(tr.Matrix!=mat)tr.Matrix=mat;
-   magicLayer.Children.Add(model);
+   portalLayer.Children.Add(model);
   }
+  portalLayer.Children.Clear();
+  portal.Visibility=t.PullFocus?Visibility.Visible:Visibility.Collapsed;
   magicLayer.Children.Clear();RenderChains();
   foreach(var m in t.magic){
    if(!m.Visible)continue;
@@ -376,18 +455,17 @@ class Desktop:Ink {
     }
     mat.Freeze();magicMaterials[m.rgb]=mat;
    }
-   var vertices=new Point3DCollection(m.points.Count);
-   foreach(var p in m.points)vertices.Add(new Point3D(p.x,p.y,p.z));
    if(!topology.TryGetValue(m,out var indices)||!m.FixedTopology||indices.Count!=m.indices.Count){
     indices=new Int32Collection(m.indices);indices.Freeze();
     if(m.FixedTopology)topology[m]=indices;
    }
-   var mesh=new MeshGeometry3D{Positions=vertices,TriangleIndices=indices};
    if(m.surface!=0){
-    var uv=new PointCollection(m.uv.Count);
-    foreach(var q in m.uv)uv.Add(new Point(q.x,q.y));
-    mesh.TextureCoordinates=uv;
+    if(!surfaces.TryGetValue(m,out var flow))surfaces.Add(m,flow=new FlowSurface());
+    flow.Update(m,indices,mat);(m.surface==3?portalLayer:magicLayer).Children.Add(flow.model);continue;
    }
+   var vertices=new Point3DCollection(m.points.Count);
+   foreach(var p in m.points)vertices.Add(new Point3D(p.x,p.y,p.z));
+   var mesh=new MeshGeometry3D{Positions=vertices,TriangleIndices=indices};
    mesh.Freeze();
    var shape=new GeometryModel3D(mesh,mat){BackMaterial=mat};
    if(m.orbital){
@@ -396,14 +474,21 @@ class Desktop:Ink {
   }
   if(!scene.IsLoaded&&magicLayer.Children.Count>0)InvalidateBoard();
   if(t.shock>0)tremor.Radius=26*t.shock;
-  var blur=t.shock>0?tremor:null;
+  System.Windows.Media.Effects.Effect blur=t.shock>0?tremor:null;
+  if(t.Suction>0){
+   if(rift==null)rift=new RiftEffect();
+   rift.Set(t);blur=rift;
+  }
   if(scene.Effect!=blur)scene.Effect=bubbles.Effect=resolved.Effect=blur;
  }
  void Assemble(){
   t.sky.WarmForms(t.game,body=>{
    Skin(body.atlas);
-   geometryCache.GetValue(body,BakeGeometry);
-   lightCache.GetValue(body,src=>BuildLayer(src,true));
+   var dark=geometryCache.GetValue(body,BakeGeometry);
+   var bright=lightCache.GetValue(body,src=>BuildLayer(src,true));
+   if(body is Sky.DragonBatch dragon&&dragon.Blended){
+    SkinStrip.Warm(dragon,dark,false);SkinStrip.Warm(dragon,bright,true);
+   }
   });
   joints.Clear();strips.Clear();
   liveRig=false;
@@ -614,7 +699,12 @@ class Desktop:Ink {
   hud.draw=dc=>{pen=dc;t.Paint(this);};
   RenderOptions.SetBitmapScalingMode(resolved,BitmapScalingMode.HighQuality);
   RenderOptions.SetBitmapScalingMode(hud,BitmapScalingMode.HighQuality);
-  CreateMist();page.Children.Add(scene);page.Children.Add(resolved);bubbles.Camera=scene.Camera;page.Children.Add(bubbles);page.Children.Add(hud);
+  CreateMist();page.Children.Add(scene);page.Children.Add(resolved);bubbles.Camera=scene.Camera;page.Children.Add(bubbles);
+  portal.Camera=scene.Camera;
+  portal.Children.Add(new ModelVisual3D{Content=new AmbientLight(Brush(0x747DA3).Color)});
+  portal.Children.Add(new ModelVisual3D{Content=new DirectionalLight(Brush(0xFFF0D9).Color,new Vector3D(.48,-.82,-.51))});
+  portal.Children.Add(new ModelVisual3D{Content=portalLayer});
+  page.Children.Add(portal);page.Children.Add(hud);
   page.MouseMove+=(s,e)=>{var point=e.GetPosition(page);t.PointAt((int)point.X,(int)point.Y);};
   page.MouseLeave+=(s,e)=>t.PointAt(-1,-1);
   page.MouseWheel+=(s,e)=>{t.ScrollHistory(-Math.Sign(e.Delta));Refresh();};
@@ -674,17 +764,17 @@ class Desktop:Ink {
     red.Refresh();red.Save(Path.Combine(args[1],"ChooseP4.png"));
     PressSeat(710,575);red.Refresh();red.Save(Path.Combine(args[1],"SelectedP4.png"));
     if(rt.localSeat!=4)throw new Exception("P4 preview");
-    rt.Begin();rt.Tick(Table.RoundMs);rt.Tick(Table.RoundMs+401);
+    rt.Begin();rt.Tick(Table.FirstRoundMs);rt.Tick(Table.FirstRoundMs+751);
     red.Refresh();red.Save(Path.Combine(args[1],"RedDraw.png"));
     var selection=new Desktop();
     EffectTests.Selection(selection.t,new Silent(),name=>{selection.Refresh();selection.Save(Path.Combine(args[1],name+".png"));});
     game.t.Click(300,400);game.t.Begin();game.Refresh();
     if(game.t.game==null || game.t.roster.Length!=4)throw new Exception("Setup failed");
     var t=game.t;
-    t.Tick(100);game.Refresh();game.Save(Path.Combine(args[1],"Slide.png"));
-    t.Tick(750);game.Refresh();game.Save(Path.Combine(args[1],"Round.png"));
-    t.Tick(Table.RoundMs);
-    t.Tick(Table.RoundMs+450);game.Refresh();game.page.UpdateLayout();
+    t.Tick(Table.ArrivalMs+200);game.Refresh();game.Save(Path.Combine(args[1],"Slide.png"));
+    t.Tick(Table.ArrivalMs+950);game.Refresh();game.Save(Path.Combine(args[1],"Round.png"));
+    t.Tick(Table.FirstRoundMs);
+    t.Tick(Table.FirstRoundMs+800);game.Refresh();game.page.UpdateLayout();
     t.PointAt(1242,30);game.Refresh();game.Save(Path.Combine(args[1],"DrawSettings.png"));
     t.PointAt(-1,-1);game.Refresh();
     var d=t.TestDuel;
@@ -692,63 +782,63 @@ class Desktop:Ink {
     d.Submit(d.Window,3,FateInHand.Core.Hand.Scissors,50);
     d.Submit(d.Window,4,FateInHand.Core.Hand.Scissors,50);
     game.Save(Path.Combine(args[1],"DrawHud.png"));t.Click(1240,419);game.Refresh();game.page.UpdateLayout();
-    t.Click(635,405);t.Tick(Table.RoundMs+1400);game.Refresh();game.Save(Path.Combine(args[1],"Choice.png"));
-    t.Click(645,535);t.Tick(Table.RoundMs+1910);game.Refresh();game.Save(Path.Combine(args[1],"Flip.png"));
-    t.Tick(Table.RoundMs+3100);game.Refresh();game.Save(Path.Combine(args[1],"Result.png"));
+    t.Click(635,405);t.Tick(Table.FirstRoundMs+1400);game.Refresh();game.Save(Path.Combine(args[1],"Choice.png"));
+    t.Click(645,535);t.Tick(Table.FirstRoundMs+1910);game.Refresh();game.Save(Path.Combine(args[1],"Flip.png"));
+    t.Tick(Table.FirstRoundMs+3500);game.Refresh();game.Save(Path.Combine(args[1],"Result.png"));
     if(!t.CanConfirm)throw new Exception("result not displayed");
     t.Shortcut('\r');
     if(t.Showing)throw new Exception("result not closed");
-    t.Tick(Table.RoundMs+3550);game.Refresh();game.Save(Path.Combine(args[1],"Order.png"));
+    t.Tick(Table.FirstRoundMs+4300);game.Refresh();game.Save(Path.Combine(args[1],"Order.png"));
     void chooseRock(){
      t.Click(640,400);game.Refresh();game.page.UpdateLayout();
      t.Click(640,535);game.Refresh();game.page.UpdateLayout();
     }
     d.Submit(d.Window,2,FateInHand.Core.Hand.Scissors,1050);
     chooseRock();
-    t.Tick(Table.RoundMs+5200);game.Refresh();game.page.UpdateLayout();t.Click(640,535);
+    t.Tick(Table.FirstRoundMs+6400);game.Refresh();game.page.UpdateLayout();t.Click(640,535);
     game.Refresh();game.page.UpdateLayout();
     if(!t.game.Mine)throw new Exception("order");
     var ops=new System.Collections.Generic.List<Option>(t.game.Options());
     t.CheckAction(ops.Find(a=>a.move==FateInHand.Core.Move.Transform));
-    t.Tick(Table.RoundMs+5650);game.Refresh();game.page.UpdateLayout();
+    t.Tick(Table.FirstRoundMs+7200);game.Refresh();game.page.UpdateLayout();
     if(t.draw.Source!=1)throw new Exception("skill");
     d.Submit(d.Window,d.Skill.Target,FateInHand.Core.Hand.Scissors,1100);
-    chooseRock();t.Tick(Table.RoundMs+7300);game.Refresh();game.Save(Path.Combine(args[1],"Skill.png"));
+    chooseRock();t.Tick(Table.FirstRoundMs+9300);game.Refresh();game.Save(Path.Combine(args[1],"Skill.png"));
     if(!t.CanConfirm||d.Skill.Wins!=1||d.Skill.Index!=1)throw new Exception("skill progress");
     // Force an actual P1 knockout and wait for the next three-way reveal.
     t.Begin();d=t.TestDuel;
     d.One.HP=new FateInHand.Core.Health(1,1);d.One.Place=d.Fighters[2].Place;
-    long baseTime=7300+2*Table.RoundMs;advance(0);
+    long baseTime=9300+2*Table.FirstRoundMs;advance(0);
     void advance(long time){t.Tick(baseTime+time);game.Refresh();game.page.UpdateLayout();}
-    advance(400);
+    advance(750);
     d.Submit(d.Window,2,FateInHand.Core.Hand.Scissors,0);
     d.Submit(d.Window,3,FateInHand.Core.Hand.Rock,0);
     d.Submit(d.Window,4,FateInHand.Core.Hand.Rock,0);
-    t.Click(444,399);advance(400);t.Click(640,535);advance(2000);
-    t.Click(640,535);advance(2400);
+    t.Click(444,399);advance(750);t.Click(640,535);advance(2800);
+    t.Click(640,535);advance(3550);
     d.Submit(d.Window,3,FateInHand.Core.Hand.Rock,0);
     d.Submit(d.Window,4,FateInHand.Core.Hand.Scissors,0);
-    advance(2400);advance(4000);
+    advance(3550);advance(5600);
     if(!t.CanConfirm)throw new Exception("living observer should confirm");
     t.Click(640,535);
     if(!d.Act(d.Window,3,FateInHand.Core.Move.Attack,0,1)||!d.One.HP.Empty)throw new Exception("knockout");
-    advance(4000);advance(4490);
+    advance(5600);advance(6150);
     game.Save(Path.Combine(args[1],"Impact.png"));
-    advance(4900);advance(5600);
+    advance(6850);advance(7460);
     game.Save(Path.Combine(args[1],"Fall.png"));
-    advance(6500);
-    baseTime+=2500;
+    advance(8600);
+    baseTime+=3000;
     d.Act(d.Window,4,FateInHand.Core.Move.End,0);
-    advance(4000);baseTime+=Table.RoundMs;advance(4000);advance(4400);
+    advance(5600);baseTime+=Table.RoundMs;advance(5600);advance(6350);
     t.Click(1240,419);
     foreach(var seat in new[]{2,3,4})d.Submit(d.Window,seat,FateInHand.Core.Hand.Paper,0);
-    advance(4400);advance(6000);
+    advance(6350);advance(8400);
     t.Shortcut('\r');
     if(t.CanConfirm||!t.Revealed||!t.records)throw new Exception("spectator state");
     game.Save(Path.Combine(args[1],"Spectator.png"));
-    t.Click(640,535);advance(7799);
+    t.Click(640,535);advance(10199);
     if(!t.Showing)throw new Exception("ghost confirmation");
-    advance(7800);
+    advance(10200);
     if(t.Showing||!t.records)throw new Exception("spectator auto advance");
     var box=new Viewbox{Child=game.page};
     foreach(var size in new[]{new Size(1024,768),new Size(1366,768),new Size(1680,720)}){
@@ -765,14 +855,14 @@ class Desktop:Ink {
     return 0;
    }
    game.t.CopyAddress=System.Windows.Clipboard.SetText;game.t.EnableHistory();game.LoadOptions();game.StartAudio();
-   var window=new Window{Title="命运在手    /    浮空遗迹    V0.9.16.6",Background=Brushes.Black,
+   var window=new Window{Title="命运在手    /    浮空遗迹    V0.9.16.14",Background=Brushes.Black,
     Width=Math.Min(SystemParameters.WorkArea.Width,1296),Height=Math.Min(SystemParameters.WorkArea.Height,760),
     MinWidth=780,MinHeight=460,WindowStartupLocation=WindowStartupLocation.CenterScreen,Content=new Viewbox{Child=game.page}};
    window.TextInput+=(s,e)=>{foreach(var ch in e.Text)if(ch!='\b')game.t.TypeAddress(ch);};
    window.KeyDown+=(s,e)=>{
     if(!e.IsRepeat&&System.Windows.Input.Keyboard.Modifiers==System.Windows.Input.ModifierKeys.None){
      if(e.Key==System.Windows.Input.Key.F11){window.WindowState=window.WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;return;}
-     if(e.Key==System.Windows.Input.Key.F8){game.enhance=!game.enhance;game.InvalidateBoard();window.Title="命运在手    /    V0.9.16.6    静态超采样 "+(game.enhance?"开":"关");return;}
+     if(e.Key==System.Windows.Input.Key.F8){game.enhance=!game.enhance;game.InvalidateBoard();window.Title="命运在手    /    V0.9.16.14    静态超采样 "+(game.enhance?"开":"关");return;}
      var key=e.Key.ToString();
      if(e.Key==System.Windows.Input.Key.Return)game.t.Shortcut('\r');
      else if(key.Length==1)game.t.Shortcut(key[0]);

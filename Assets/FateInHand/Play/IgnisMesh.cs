@@ -19,7 +19,7 @@ namespace FateInHand.Play {
   static float[][][] dragonMotion;
   public static bool IgnisAnimated=>dragonMotion!=null;
   public sealed class DragonBatch:JointBatch {
-   public int[] source;
+   public int[] source,vertexIds;
    public byte[] binding;
    public JointBatch[] bones;
    public bool Blended=>binding!=null;
@@ -184,13 +184,13 @@ namespace FateInHand.Play {
     for(int b=0;b<17;b++)for(int start=0;start<ids[b].Count;start+=batch){
      int n=Math.Min(batch,ids[b].Count-start);
      var mesh=new DragonBatch{bone=b,atlas=atlas,size=size,cs=cs,sn=sn,ct=ct,st=st,mirror=flip?-1:1,
-      source=new int[n],bones=joints,binding=b==16?new byte[9*n]:null,Capacity=3*n};
+      source=new int[n],vertexIds=b==16?new int[3*n]:null,bones=joints,binding=b==16?new byte[9*n]:null,Capacity=3*n};
      mesh.normals.Capacity=mesh.uv.Capacity=3*n;
      for(int j=0;j<n;j++){
       int f=mesh.source[j]=ids[b][start+j];
       for(int h=0;h<3;h++){
        int corner=flip&&h!=0?3-h:h,v=t[3*f+corner];
-       if(b==16)Buffer.BlockCopy(weights,3*v,mesh.binding,9*j+3*h,3);
+       if(b==16){mesh.vertexIds[3*j+h]=v;Buffer.BlockCopy(weights,3*v,mesh.binding,9*j+3*h,3);}
        mesh.Vertex(p[v],normals[v],(4*(f%512)+1.5f+(corner==1?1:0))/2048,(4*(f/512)+1.5f+(corner==2?1:0))/height);
       }
      }
@@ -199,17 +199,23 @@ namespace FateInHand.Play {
     return;
    }
    var groups=atlas==AurienAtlas?aurienGroups:null;
+   // The two boots share the static group. Separate them under the robe for the fall.
+   int Boot(int tri){
+    if(groups==null||groups[tri]!=0)return 0;
+    var v=data.pos[t[3*tri]];
+    return v.y>26?0:v.x<0?-1:1;
+   }
    int end=0,segment=0;
    for(int i=0;i<triangles;i++){
     if(i==end){
      end=Math.Min(i+batch,triangles);
      if(groups!=null){
       int j=i+1;
-      while(j<end&&groups[j]==groups[i])j++;
+      while(j<end&&groups[j]==groups[i]&&Boot(j)==Boot(i))j++;
       end=j;
      }
      int capacity=3*(end-i);
-     output=groups==null||groups[i]==0?new SmoothGroup():new JointBatch{bone=groups[i],size=size,mirror=flip?-1:1,cs=cs,sn=sn,ct=ct,st=st};
+     output=groups==null?new SmoothGroup():new JointBatch{boot=Boot(i),bone=groups[i],size=size,mirror=flip?-1:1,cs=cs,sn=sn,ct=ct,st=st};
      output.atlas=atlas;output.firstTriangle=i;output.Capacity=capacity;
      output.normals.Capacity=output.uv.Capacity=capacity;
      a.faces[0xFFFFFF-segment++]=output;

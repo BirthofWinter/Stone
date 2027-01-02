@@ -61,7 +61,7 @@ namespace FateInHand.Play {
  }
 
  public partial class Table {
-  const int OpenMs=400,FlipMs=1600,ReadMs=5000;
+  public const int OpenMs=750,FlipMs=2050,ReadMs=6000;
   public DrawSnapshot draw{get;private set;}
   long opened,flipped;
   bool peek;
@@ -72,7 +72,7 @@ namespace FateInHand.Play {
   public bool Choosing=>draw!=null&&!Showing&&now-opened>=OpenMs&&game.Ask;
 
   void OpenDecision(){
-   if(game==null||Ending||Schedule()||StartRound())return;
+   if(game==null||Ending||Schedule()||StartRound()||StartFavor())return;
    if(game.Done){EnterEnding();return;}
    if(last!=game.d.Window){
     if(game.d.Stage==DuelPhase.Act)opportunities[game.d.Actor-1]++;
@@ -89,8 +89,10 @@ namespace FateInHand.Play {
      Hand h=draw.Hands[seat];
      if(h!=Hand.Timeout)choices[seat-1,(int)h]++;
     }
-    game.log.Insert(Math.Min(publicBeforeRoll+1,game.log.Count),$"第 {draw.Round} 回合　{draw.Summary}");
-    flipped=now;Emit("Reveal");hits.Clear();return;
+    // Keep the roll summary public without disclosing the outcome of a pending effect.
+    int summaryAt=draw.Source!=0||sequence.Count>0?publicBeforeRoll:Math.Min(publicBeforeRoll+1,game.log.Count);
+    game.log.Insert(summaryAt,$"第 {draw.Round} 回合　{draw.Summary}");
+    presentedLog=summaryAt+1;flipped=now;Emit("Reveal");hits.Clear();return;
    }
    OpenDecision();
   }
@@ -160,8 +162,13 @@ namespace FateInHand.Play {
   void DrawPanel(){
    var p=draw;bool show=Showing;
    int t=(int)(show?now-flipped:now-opened);
-   int y=112+(show?0:(int)(26*Math.Pow(Math.Max(0,1-t/(double)OpenMs),2)));
-   g.Dim();
+   float enter=show?1:Ease(t/(float)OpenMs);
+   int y=112+(int)(54*(1-enter));
+   g.Wash(false,.6f*enter);
+   g.BeginFade(show?1:Ease((t-70)/535f));
+   try{DrawContents(p,show,t,y);}finally{g.EndFade();}
+  }
+  void DrawContents(DrawSnapshot p,bool show,int t,int y){
    Plate(290,y,700,496);
    Gem(640,y+4,brass);
    g.Box(322,y+388,636,1,bronze);
@@ -211,7 +218,7 @@ namespace FateInHand.Play {
   void Results(DrawSnapshot p,int t,int y){
    int n=p.Seats.Length;
    float u=Math.Min(1,t/(float)FlipMs);
-   double scale=Math.Cos(u*Math.PI);
+   double scale=Math.Cos(Ease((u-.08f)/.84f)*Math.PI);
    for(int i=0;i<n;i++){
     int id=p.Seats[i],cx=640+(i*2-n+1)*81;
     var f=game.d.Fighters[id-1];
@@ -231,7 +238,7 @@ namespace FateInHand.Play {
    if(!Revealed){g.Label(320,y+372,640,54,"同时揭晓…",21,sub);return;}
    g.Label(303,y+352,674,40,p.Summary,19,pale);
    if(!CanConfirm){
-    g.Label(318,y+408,644,45,"阵亡观战  ·  自动继续",19,sub);
+    g.Label(318,y+408,644,45,VisibleMe.HP.Empty?"阵亡观战  ·  自动继续":"自动继续",19,sub);
     return;
    }
    Button(529,y+403,222,50,"确认结果  ·  Enter",CloseResult,true,19);
